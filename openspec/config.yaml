@@ -41,12 +41,14 @@ rules:
   proposal:
     - "Identificar o slice, o objetivo da alteração e os casos de teste da SRS abrangidos."
     - "Delimitar o trabalho ao comportamento previsto para o slice."
+    - "Se a change implementa um CR, o Why remete para docs/cr/CR-nn.md, sem repetir a justificação."
 
   specs:
     - "Usar os IDs da SRS nos requisitos e nas referências às regras de negócio, por exemplo UC-01 e BR-01."
     - "Identificar cada scenario com o ID exato do caso de teste, por exemplo TC-UC01-01."
     - "Usar SHALL nos requisitos e GIVEN/WHEN/THEN nos cenários."
     - "Preservar os dados de entrada e o resultado esperado da SRS. Registar decisões sobre módulos, endpoints e tecnologia no design.md."
+    - "Para alterar um requirement existente, usar MODIFIED com o bloco completo, incluindo cabeçalho, texto e todos os scenarios; nunca ADDED com o mesmo nome."
 
   design:
     - "Identificar os módulos da secção 2.3 do E5 e as operações da API afetadas pelo slice."
@@ -58,3 +60,4 @@ rules:
     - "Começar o nome de cada teste pelo ID exato do caso de teste da SRS."
     - "Comparar os dados usados e o resultado observado com o respetivo caso de teste da SRS."
     - "Arquivar a change apenas depois da revisão das alterações, com todas as tarefas concluídas e os testes do slice a passar."
+    - "Para cada scenario, criar um teste Playwright com o ID exato do caso de teste no título; os testes devem passar antes do arquivo."
