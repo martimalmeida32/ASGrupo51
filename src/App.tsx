@@ -4,6 +4,7 @@ import { criarPedido, obterOpcoes, selecionarTransporte } from './api';
 import { enqueuePedido, listarPedidosPendentes, removerPedidoPendente } from './offline';
 import type { PedidoPendente } from './offline';
 import TechnicianConsole from './TechnicianConsole';
+import VolunteerApplication from './VolunteerApplication';
 import type { CreatePedidoInput, PedidoResponse, RequesterType } from './types';
 import {
   CUSTOM_DESTINATION_ID,
@@ -27,7 +28,7 @@ export default function App() {
   const submissionId = useRef(
     globalThis.crypto?.randomUUID?.() ?? `sub-${Date.now()}`
   );
-  const [channel, setChannel] = useState<'utente' | 'telefone'>('utente');
+  const [channel, setChannel] = useState<'utente' | 'telefone' | 'voluntario'>('utente');
   const [requesterType, setRequesterType] = useState<RequesterType>('proprio-utente');
   const [userId] = useState('MC-0142');
   const [search, setSearch] = useState('');
@@ -275,6 +276,14 @@ export default function App() {
         >
           Consola telefónica
         </button>
+        <button
+          type="button"
+          className={channel === 'voluntario' ? 'option selected' : 'option'}
+          onClick={() => setChannel('voluntario')}
+          data-testid="tab-voluntario"
+        >
+          Candidatura a voluntário
+        </button>
       </nav>
 
       <p
@@ -317,257 +326,259 @@ export default function App() {
       {channel === 'utente' ? (
         <>
           <h1>Pedir acompanhamento a consulta</h1>
-      <p className="lead">
-        Registe o destino, a data da consulta e as necessidades de mobilidade.
-      </p>
+          <p className="lead">
+            Registe o destino, a data da consulta e as necessidades de mobilidade.
+          </p>
 
-      <form onSubmit={handleSubmit} className="card">
-        <fieldset>
-          <legend>Quem está a pedir?</legend>
-          <label className="choice">
-            <input
-              type="radio"
-              name="requester"
-              value="proprio-utente"
-              checked={requesterType === 'proprio-utente'}
-              onChange={() => setRequesterType('proprio-utente')}
-              data-testid="requester-self"
-            />
-            Próprio utente
-          </label>
-          <label className="choice">
-            <input
-              type="radio"
-              name="requester"
-              value="familiar-cuidador"
-              checked={requesterType === 'familiar-cuidador'}
-              onChange={() => setRequesterType('familiar-cuidador')}
-              data-testid="requester-family"
-            />
-            Familiar ou cuidador
-          </label>
-        </fieldset>
+          <form onSubmit={handleSubmit} className="card">
+            <fieldset>
+              <legend>Quem está a pedir?</legend>
+              <label className="choice">
+                <input
+                  type="radio"
+                  name="requester"
+                  value="proprio-utente"
+                  checked={requesterType === 'proprio-utente'}
+                  onChange={() => setRequesterType('proprio-utente')}
+                  data-testid="requester-self"
+                />
+                Próprio utente
+              </label>
+              <label className="choice">
+                <input
+                  type="radio"
+                  name="requester"
+                  value="familiar-cuidador"
+                  checked={requesterType === 'familiar-cuidador'}
+                  onChange={() => setRequesterType('familiar-cuidador')}
+                  data-testid="requester-family"
+                />
+                Familiar ou cuidador
+              </label>
+            </fieldset>
 
-        <fieldset>
-          <legend>Unidade de saúde de destino</legend>
-          <input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            placeholder="Pesquisar hospital ou centro de saúde"
-            aria-label="Pesquisar unidade de saúde"
-            data-testid="destination-search"
-          />
-          <ul className="options-list">
-            {filteredDestinations.map((destination) => (
-              <li key={destination.id}>
-                <button
-                  type="button"
-                  className={destination.id === destinationId ? 'option selected' : 'option'}
-                  onClick={() => selectCatalogDestination(destination.id)}
-                  data-testid={`destination-${destination.id}`}
-                >
-                  {destination.name}
-                </button>
-              </li>
-            ))}
-            {showCustomOption ? (
-              <li>
-                <button
-                  type="button"
-                  className={destinationId === CUSTOM_DESTINATION_ID ? 'option selected' : 'option'}
-                  onClick={selectCustomDestination}
-                  data-testid="destination-custom"
-                >
-                  Usar «{customSearch}» como destino não listado
-                </button>
-              </li>
-            ) : null}
-          </ul>
-          {selectedDestination ? (
-            <p className="selected" data-testid="selected-destination">
-              Destino selecionado: {selectedDestination.name}
-            </p>
-          ) : null}
-        </fieldset>
+            <fieldset>
+              <legend>Unidade de saúde de destino</legend>
+              <input
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="Pesquisar hospital ou centro de saúde"
+                aria-label="Pesquisar unidade de saúde"
+                data-testid="destination-search"
+              />
+              <ul className="options-list">
+                {filteredDestinations.map((destination) => (
+                  <li key={destination.id}>
+                    <button
+                      type="button"
+                      className={destination.id === destinationId ? 'option selected' : 'option'}
+                      onClick={() => selectCatalogDestination(destination.id)}
+                      data-testid={`destination-${destination.id}`}
+                    >
+                      {destination.name}
+                    </button>
+                  </li>
+                ))}
+                {showCustomOption ? (
+                  <li>
+                    <button
+                      type="button"
+                      className={destinationId === CUSTOM_DESTINATION_ID ? 'option selected' : 'option'}
+                      onClick={selectCustomDestination}
+                      data-testid="destination-custom"
+                    >
+                      Usar «{customSearch}» como destino não listado
+                    </button>
+                  </li>
+                ) : null}
+              </ul>
+              {selectedDestination ? (
+                <p className="selected" data-testid="selected-destination">
+                  Destino selecionado: {selectedDestination.name}
+                </p>
+              ) : null}
+            </fieldset>
 
-        <fieldset>
-          <legend>Data e hora da consulta</legend>
-          <input
-            type="datetime-local"
-            value={consultationAt}
-            onChange={(event) => setConsultationAt(event.target.value)}
-            data-testid="consultation-at"
-          />
-          <label className="choice">
-            <input
-              type="checkbox"
-              checked={recorrenciaSemanal}
-              onChange={(event) => setRecorrenciaSemanal(event.target.checked)}
-              data-testid="recorrencia-semanal"
-            />
-            Repetir semanalmente por 4 semanas
-          </label>
-        </fieldset>
-
-        <fieldset>
-          <legend>Necessidades de mobilidade</legend>
-          <div className="needs">
-            {MOBILITY_NEEDS.map((need) => (
-              <label className="choice" key={need.id}>
+            <fieldset>
+              <legend>Data e hora da consulta</legend>
+              <input
+                type="datetime-local"
+                value={consultationAt}
+                onChange={(event) => setConsultationAt(event.target.value)}
+                data-testid="consultation-at"
+              />
+              <label className="choice">
                 <input
                   type="checkbox"
-                  checked={mobilityNeeds.includes(need.id)}
-                  onChange={() => toggleNeed(need.id)}
-                  data-testid={`need-${need.id}`}
+                  checked={recorrenciaSemanal}
+                  onChange={(event) => setRecorrenciaSemanal(event.target.checked)}
+                  data-testid="recorrencia-semanal"
                 />
-                {need.label}
+                Repetir semanalmente por 4 semanas
               </label>
-            ))}
-          </div>
-          <label className="choice">
-            <input
-              type="checkbox"
-              checked={publicSupportRequest}
-              onChange={(event) => setPublicSupportRequest(event.target.checked)}
-              data-testid="public-support-request"
-            />
-            {PUBLIC_SUPPORT_LABEL}
-          </label>
-        </fieldset>
+            </fieldset>
 
-        {error ? (
-          <p role="alert" className="error" data-testid="validation-error">
-            {error}
-          </p>
-        ) : null}
-        {error.includes('Antecedência') ? (
-          <p className="error" data-testid="ipss-contact">
-            Para casos excecionais, contacte a IPSS:{' '}
-            <a href={`tel:${IPSS_SUPPORT_PHONE.replace(/\s/g, '')}`} data-testid="ipss-phone">
-              {IPSS_SUPPORT_PHONE}
-            </a>
-          </p>
-        ) : null}
+            <fieldset>
+              <legend>Necessidades de mobilidade</legend>
+              <div className="needs">
+                {MOBILITY_NEEDS.map((need) => (
+                  <label className="choice" key={need.id}>
+                    <input
+                      type="checkbox"
+                      checked={mobilityNeeds.includes(need.id)}
+                      onChange={() => toggleNeed(need.id)}
+                      data-testid={`need-${need.id}`}
+                    />
+                    {need.label}
+                  </label>
+                ))}
+              </div>
+              <label className="choice">
+                <input
+                  type="checkbox"
+                  checked={publicSupportRequest}
+                  onChange={(event) => setPublicSupportRequest(event.target.checked)}
+                  data-testid="public-support-request"
+                />
+                {PUBLIC_SUPPORT_LABEL}
+              </label>
+            </fieldset>
 
-        <button type="submit" className="primary" disabled={loading} data-testid="submit-pedido">
-          {loading ? 'A registar…' : 'Confirmar Pedido'}
-        </button>
-      </form>
+            {error ? (
+              <p role="alert" className="error" data-testid="validation-error">
+                {error}
+              </p>
+            ) : null}
+            {error.includes('Antecedência') ? (
+              <p className="error" data-testid="ipss-contact">
+                Para casos excecionais, contacte a IPSS:{' '}
+                <a href={`tel:${IPSS_SUPPORT_PHONE.replace(/\s/g, '')}`} data-testid="ipss-phone">
+                  {IPSS_SUPPORT_PHONE}
+                </a>
+              </p>
+            ) : null}
 
-      {result ? (
-        <section className="card result" aria-live="polite">
-          <h2>Pedido registado</h2>
-          <dl>
-            <dt>Número do pedido</dt>
-            <dd data-testid="request-id">#{result.requestId}</dd>
-            <dt>Estado</dt>
-            <dd data-testid="request-status">{result.status}</dd>
-            <dt>Perfil de mobilidade</dt>
-            <dd data-testid="mobility-profile">{result.mobilityProfile}</dd>
-          </dl>
-          <p className="success" data-testid="notification-status">
-            Coordenação da IPSS notificada — {result.notification?.recipient ?? 'coordenacao@acompanhar.pt'}
-          </p>
-          {result.validationLabel ? (
-            <p className="selected" data-testid="validation-label">
-              {result.validationLabel}
-            </p>
-          ) : null}
-          {result.publicSupportEligible ? (
-            <>
-              <p className="badge" data-testid="public-support-flag">
-                Encaminhado para triagem prévia
+            <button type="submit" className="primary" disabled={loading} data-testid="submit-pedido">
+              {loading ? 'A registar…' : 'Confirmar Pedido'}
+            </button>
+          </form>
+
+          {result ? (
+            <section className="card result" aria-live="polite">
+              <h2>Pedido registado</h2>
+              <dl>
+                <dt>Número do pedido</dt>
+                <dd data-testid="request-id">#{result.requestId}</dd>
+                <dt>Estado</dt>
+                <dd data-testid="request-status">{result.status}</dd>
+                <dt>Perfil de mobilidade</dt>
+                <dd data-testid="mobility-profile">{result.mobilityProfile}</dd>
+              </dl>
+              <p className="success" data-testid="notification-status">
+                Coordenação da IPSS notificada — {result.notification?.recipient ?? 'coordenacao@acompanhar.pt'}
               </p>
-              <p className="success" data-testid="public-support-message">
-                {result.publicSupportMessage}
-              </p>
-            </>
-          ) : null}
-          {result.requests && result.requests.length > 1 ? (
-            <section className="series">
-              <h3>Pedidos da série</h3>
-              <p className="selected" data-testid="series-id">
-                Série: {result.seriesId}
-              </p>
-              <ol className="options-list" data-testid="series-requests">
-                {result.requests.map((request) => (
-                  <li key={request.requestId} data-testid="series-request">
-                    <strong data-testid="series-request-id">#{request.requestId}</strong>
-                    <span data-testid="series-request-date">
-                      {formatDateTime(request.consultationAt)}
-                    </span>
-                    <span>{request.status}</span>
-                    {request.validationLabel ? (
-                      <span className="selected" data-testid="series-validation-label">
-                        {request.validationLabel}
-                      </span>
-                    ) : null}
+              {result.validationLabel ? (
+                <p className="selected" data-testid="validation-label">
+                  {result.validationLabel}
+                </p>
+              ) : null}
+              {result.publicSupportEligible ? (
+                <>
+                  <p className="badge" data-testid="public-support-flag">
+                    Encaminhado para triagem prévia
+                  </p>
+                  <p className="success" data-testid="public-support-message">
+                    {result.publicSupportMessage}
+                  </p>
+                </>
+              ) : null}
+              {result.requests && result.requests.length > 1 ? (
+                <section className="series">
+                  <h3>Pedidos da série</h3>
+                  <p className="selected" data-testid="series-id">
+                    Série: {result.seriesId}
+                  </p>
+                  <ol className="options-list" data-testid="series-requests">
+                    {result.requests.map((request) => (
+                      <li key={request.requestId} data-testid="series-request">
+                        <strong data-testid="series-request-id">#{request.requestId}</strong>
+                        <span data-testid="series-request-date">
+                          {formatDateTime(request.consultationAt)}
+                        </span>
+                        <span>{request.status}</span>
+                        {request.validationLabel ? (
+                          <span className="selected" data-testid="series-validation-label">
+                            {request.validationLabel}
+                          </span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              ) : null}
+              <h3>Opções de transporte compatíveis</h3>
+              <ol className="options-list" data-testid="transport-options">
+                {result.options.map((option) => (
+                  <li key={option.id} data-testid="transport-option">
+                    <input
+                      type="radio"
+                      name="transport-option"
+                      value={option.id}
+                      checked={selectedOptionId === option.id}
+                      onChange={() => setSelectedOptionId(option.id)}
+                      aria-label={`Selecionar ${option.label}`}
+                      data-testid={`select-transport-${option.id}`}
+                    />
+                    <strong>{option.label}</strong>
+                    {option.recommended ? <span className="badge">Recomendado</span> : null}
+                    <span className="cost">Custo para o utente: {option.cost}</span>
                   </li>
                 ))}
               </ol>
-            </section>
-          ) : null}
-          <h3>Opções de transporte compatíveis</h3>
-          <ol className="options-list" data-testid="transport-options">
-            {result.options.map((option) => (
-              <li key={option.id} data-testid="transport-option">
-                <input
-                  type="radio"
-                  name="transport-option"
-                  value={option.id}
-                  checked={selectedOptionId === option.id}
-                  onChange={() => setSelectedOptionId(option.id)}
-                  aria-label={`Selecionar ${option.label}`}
-                  data-testid={`select-transport-${option.id}`}
-                />
-                <strong>{option.label}</strong>
-                {option.recommended ? <span className="badge">Recomendado</span> : null}
-                <span className="cost">Custo para o utente: {option.cost}</span>
-              </li>
-            ))}
-          </ol>
-          {result.status === 'A escolher o meio' ? (
-            <div className="selection">
-              {selectionError ? (
-                <p role="alert" className="error" data-testid="selection-error">
-                  {selectionError}
-                </p>
-              ) : null}
-              <button
-                type="button"
-                className="primary"
-                disabled={selectionLoading || !selectedOptionId}
-                onClick={handleConfirmSelection}
-                data-testid="confirm-selection"
-              >
-                {selectionLoading ? 'A confirmar…' : 'Confirmar marcação'}
-              </button>
-            </div>
-          ) : null}
-          {result.trips.length > 0 ? (
-            <section className="trips">
-              <h3>Viagens criadas</h3>
-              <ul className="options-list" data-testid="trips">
-                {result.trips.map((trip) => (
-                  <li
-                    key={trip.tripId}
-                    data-testid={`trip-${trip.direction.toLowerCase()}`}
+              {result.status === 'A escolher o meio' ? (
+                <div className="selection">
+                  {selectionError ? (
+                    <p role="alert" className="error" data-testid="selection-error">
+                      {selectionError}
+                    </p>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={selectionLoading || !selectedOptionId}
+                    onClick={handleConfirmSelection}
+                    data-testid="confirm-selection"
                   >
-                    <strong>#{trip.tripId}</strong>
-                    <span>{trip.direction === 'OUTBOUND' ? 'Ida' : 'Regresso'}</span>
-                    <span>{trip.status}</span>
-                    {trip.pickupAt ? <span>Recolha: {formatDateTime(trip.pickupAt)}</span> : null}
-                  </li>
-                ))}
-              </ul>
+                    {selectionLoading ? 'A confirmar…' : 'Confirmar marcação'}
+                  </button>
+                </div>
+              ) : null}
+              {result.trips.length > 0 ? (
+                <section className="trips">
+                  <h3>Viagens criadas</h3>
+                  <ul className="options-list" data-testid="trips">
+                    {result.trips.map((trip) => (
+                      <li
+                        key={trip.tripId}
+                        data-testid={`trip-${trip.direction.toLowerCase()}`}
+                      >
+                        <strong>#{trip.tripId}</strong>
+                        <span>{trip.direction === 'OUTBOUND' ? 'Ida' : 'Regresso'}</span>
+                        <span>{trip.status}</span>
+                        {trip.pickupAt ? <span>Recolha: {formatDateTime(trip.pickupAt)}</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
             </section>
-          ) : null}
-        </section>
           ) : null}
         </>
-      ) : (
+      ) : channel === 'telefone' ? (
         <TechnicianConsole />
+      ) : (
+        <VolunteerApplication />
       )}
     </main>
   );
