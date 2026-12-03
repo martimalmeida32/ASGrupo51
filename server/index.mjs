@@ -134,7 +134,33 @@ CREATE TABLE IF NOT EXISTS volunteer_notifications (
     created_at TEXT NOT NULL
   );
 `);
+const documentColumns = db.prepare(
+  'PRAGMA table_info(volunteer_documents)'
+).all().map(column => column.name);
 
+if (!documentColumns.includes('issued_at')) {
+  db.exec('ALTER TABLE volunteer_documents ADD COLUMN issued_at TEXT');
+}
+
+if (!documentColumns.includes('expires_at')) {
+  db.exec('ALTER TABLE volunteer_documents ADD COLUMN expires_at TEXT');
+}
+
+if (!documentColumns.includes('rejection_reason')) {
+  db.exec('ALTER TABLE volunteer_documents ADD COLUMN rejection_reason TEXT');
+}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS volunteer_audit_log (
+    audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id TEXT NOT NULL,
+    document_id TEXT,
+    actor TEXT NOT NULL,
+    action TEXT NOT NULL,
+    justification TEXT NOT NULL,
+    created_at TEXT NOT NULL
+  );
+`);
 const columns = db.prepare('PRAGMA table_info(trip_requests)').all().map((column) => column.name);
 if (!columns.includes('series_id')) db.exec('ALTER TABLE trip_requests ADD COLUMN series_id TEXT');
 if (!columns.includes('custom_destination')) {
@@ -270,9 +296,9 @@ function rowToPedido(row) {
     options: getCompatibleOptions(needs),
     selection: trips[0]
       ? {
-          optionId: trips[0].transportOptionId,
-          confirmedAt: trips[0].createdAt
-        }
+        optionId: trips[0].transportOptionId,
+        confirmedAt: trips[0].createdAt
+      }
       : null,
     trips
   };
@@ -387,7 +413,24 @@ function processarRegressos() {
 
   return { now, candidatos: candidatos.length, acionados, durationMs: Date.now() - startedAt };
 }
+function validarRegistoCriminal(issuedAt) {
+  const issued = Date.parse(`${issuedAt}T00:00:00Z`);
+  const today = Date.parse(`${nowIso().slice(0, 10)}T00:00:00Z`);
 
+  if (!Number.isFinite(issued)) {
+    return false;
+  }
+
+  const ageInDays = (today - issued) / 86400000;
+
+  return ageInDays >= 0 && ageInDays < 90;
+}
+function validarSeguroAutomovel(expiresAt) {
+  const expiry = Date.parse(`${expiresAt}T00:00:00Z`);
+  const today = Date.parse(`${nowIso().slice(0, 10)}T00:00:00Z`);
+
+  return Number.isFinite(expiry) && expiry >= today;
+}
 const app = express();
 app.post('/api/volunteer-applications', express.json({ limit: '8mb' }), (req, res) => {
   const schema = z.object({
@@ -460,6 +503,8 @@ app.post('/api/volunteer-applications', express.json({ limit: '8mb' }), (req, re
     for (const document of data.documents) {
       db.prepare(`
         INSERT INTO volunteer_documents
+        (document_id, application_id, document_type, file_name,
+        file_content, status, created_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
       `).run(
         randomUUID(),
@@ -505,6 +550,210 @@ app.post('/api/volunteer-applications', express.json({ limit: '8mb' }), (req, re
     });
   }
 });
+app.post(
+  '/api/volunteer-applications/:id/criminal-record',
+  express.json({ limit: '3mb' }),
+  (req, res) => {
+    if (!isTestEnvironment() && process.env.MOBICARE_DEMO !== '1') {
+      return res.status(403).json({
+        error: 'Funcionalidade disponível apenas em demonstração.'
+      });
+    }
+
+    const schema = z.object({
+      issuedAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      name: z.string().min(1),
+      content: z.string().min(1).max(2000000)
+    });
+
+    const parsed = schema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Documento inválido.'
+      });
+    }
+
+    const applicationId = req.params.id;
+    const data = parsed.data;
+
+    const application = db.prepare(`
+      SELECT application_id
+      FROM volunteer_applications
+      WHERE application_id = ?
+    `).get(applicationId);
+
+    if (!application) {
+      return res.status(404).json({
+        error: 'Candidatura não encontrada.'
+      });
+    }
+
+    if (!validarRegistoCriminal(data.issuedAt)) {
+      db.prepare(`
+        UPDATE volunteer_applications
+        SET status = ?
+        WHERE application_id = ?
+      `).run('Documentação Pendente', applicationId);
+
+      return res.status(422).json({
+        error: 'Certificado inválido: a data de emissão tem de ser inferior a 90 dias',
+        status: 'Documentação Pendente',
+        interviewAllowed: false
+      });
+    }
+
+    db.prepare(`
+      INSERT INTO volunteer_documents
+      (document_id, application_id, document_type,
+       file_name, file_content, status, created_at, issued_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      randomUUID(),
+      applicationId,
+      'registo-criminal',
+      data.name,
+      Buffer.from(data.content, 'base64'),
+      'Pendente',
+      nowIso(),
+      data.issuedAt
+    );
+
+    return res.status(201).json({
+      message: 'Certificado submetido para validação.',
+      interviewAllowed: false
+    });
+  }
+);
+app.post(
+  '/api/volunteer-applications/:id/insurance-review',
+  express.json(),
+  (req, res) => {
+    if (!isTestEnvironment() && process.env.MOBICARE_DEMO !== '1') {
+      return res.status(403).json({
+        error: 'Funcionalidade disponível apenas em demonstração.'
+      });
+    }
+
+    const schema = z.object({
+      expiresAt: z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+    });
+
+    const parsed = schema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Data de validade inválida.'
+      });
+    }
+
+    const applicationId = req.params.id;
+    const expiresAt = parsed.data.expiresAt;
+
+    const application = db.prepare(`
+      SELECT application_id, email, phone
+      FROM volunteer_applications
+      WHERE application_id = ?
+    `).get(applicationId);
+
+    if (!application) {
+      return res.status(404).json({
+        error: 'Candidatura não encontrada.'
+      });
+    }
+
+    const document = db.prepare(`
+      SELECT document_id
+      FROM volunteer_documents
+      WHERE application_id = ?
+      AND document_type = 'seguro'
+      ORDER BY created_at DESC
+      LIMIT 1
+    `).get(applicationId);
+
+    if (!document) {
+      return res.status(404).json({
+        error: 'Seguro automóvel não encontrado.'
+      });
+    }
+
+    if (validarSeguroAutomovel(expiresAt)) {
+      db.prepare(`
+        UPDATE volunteer_documents
+        SET status = ?, expires_at = ?, rejection_reason = NULL
+        WHERE document_id = ?
+      `).run('Aprovado', expiresAt, document.document_id);
+
+      return res.json({
+        documentStatus: 'Aprovado'
+      });
+    }
+
+    const reason = 'Seguro Caducado';
+
+    const message =
+      'Submeta uma nova apólice válida em 5 dias úteis.';
+
+    db.exec('BEGIN IMMEDIATE');
+
+    try {
+      db.prepare(`
+        UPDATE volunteer_documents
+        SET status = ?, expires_at = ?, rejection_reason = ?
+        WHERE document_id = ?
+      `).run(
+        'Recusado',
+        expiresAt,
+        reason,
+        document.document_id
+      );
+
+      db.prepare(`
+        UPDATE volunteer_applications
+        SET status = ?
+        WHERE application_id = ?
+      `).run('Pendente de Correção', applicationId);
+
+      db.prepare(`
+        INSERT INTO volunteer_audit_log
+        (application_id, document_id, actor, action,
+         justification, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(
+        applicationId,
+        document.document_id,
+        'Técnico IPSS (demonstração)',
+        'Rejeição de documento',
+        reason,
+        nowIso()
+      );
+
+      const notify = db.prepare(`
+        INSERT INTO volunteer_notifications
+        (application_id, recipient, message, created_at)
+        VALUES (?, ?, ?, ?)
+      `);
+
+      notify.run(applicationId, application.email, message, nowIso());
+      notify.run(applicationId, application.phone, message, nowIso());
+
+      db.exec('COMMIT');
+
+      return res.json({
+        documentStatus: 'Recusado',
+        applicationStatus: 'Pendente de Correção',
+        reason,
+        message
+      });
+    } catch {
+      db.exec('ROLLBACK');
+
+      return res.status(500).json({
+        error: 'Erro na validação do seguro.'
+      });
+    }
+  }
+);
 app.use(express.json());
 
 app.get('/utentes', (req, res) => {

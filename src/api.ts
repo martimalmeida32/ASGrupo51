@@ -106,3 +106,36 @@ export async function criarCandidatura(
 
   return (await readJson(response)) as VolunteerApplicationResponse;
 }
+export async function submeterRegistoCriminal(
+  applicationId: string,
+  issuedAt: string,
+  name: string,
+  content: string
+) {
+  const response = await fetch(
+    `/api/volunteer-applications/${encodeURIComponent(applicationId)}/criminal-record`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ issuedAt, name, content })
+    }
+  );
+
+  return readJson(response);
+}
+
+export async function validarSeguro(
+  applicationId: string,
+  expiresAt: string
+) {
+  const response = await fetch(
+    `/api/volunteer-applications/${encodeURIComponent(applicationId)}/insurance-review`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expiresAt })
+    }
+  );
+
+  return readJson(response);
+}
