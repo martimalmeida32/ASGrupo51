@@ -6,6 +6,7 @@ import type { PedidoPendente } from './offline';
 import TechnicianConsole from './TechnicianConsole';
 import VolunteerApplication from './VolunteerApplication';
 import VolunteerValidation from './VolunteerValidation';
+import VolunteerActivation from './VolunteerActivation';
 import type { CreatePedidoInput, PedidoResponse, RequesterType } from './types';
 import {
   CUSTOM_DESTINATION_ID,
@@ -30,7 +31,7 @@ export default function App() {
     globalThis.crypto?.randomUUID?.() ?? `sub-${Date.now()}`
   );
   const [channel, setChannel] = useState<
-    'utente' | 'telefone' | 'voluntario' | 'validacao'
+    'utente' | 'telefone' | 'voluntario' | 'validacao' | 'ativacao'
   >('utente');
   const [requesterType, setRequesterType] = useState<RequesterType>('proprio-utente');
   const [userId] = useState('MC-0142');
@@ -294,6 +295,14 @@ export default function App() {
           data-testid="tab-validacao"
         >
           Validação documental
+        </button>
+        <button
+          type="button"
+          className={channel === 'ativacao' ? 'option selected' : 'option'}
+          onClick={() => setChannel('ativacao')}
+          data-testid="tab-ativacao"
+        >
+          Formação e ativação
         </button>
       </nav>
 
@@ -590,8 +599,10 @@ export default function App() {
         <TechnicianConsole />
       ) : channel === 'voluntario' ? (
         <VolunteerApplication />
-      ) : (
+      ) : channel === 'validacao' ? (
         <VolunteerValidation />
+      ) : (
+        <VolunteerActivation />
       )}
     </main>
   );

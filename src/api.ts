@@ -139,3 +139,51 @@ export async function validarSeguro(
 
   return readJson(response);
 }
+export async function aprovarDocumento(
+  applicationId: string,
+  type: 'carta-conducao' | 'termo-adesao' | 'registo-criminal'
+) {
+  const response = await fetch(
+    `/api/volunteer-applications/${encodeURIComponent(applicationId)}/documents/approve`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, reviewed: true })
+    }
+  );
+
+  return readJson(response);
+}
+
+export async function registarFormacao(
+  applicationId: string,
+  data: {
+    interviewApproved: boolean;
+    trainingCompleted: boolean;
+    trainingHours: number;
+    trainingDate: string;
+    supervisedTripCompleted: boolean;
+  }
+) {
+  const response = await fetch(
+    `/api/volunteer-applications/${encodeURIComponent(applicationId)}/training`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    }
+  );
+
+  return readJson(response);
+}
+
+export async function ativarVoluntario(applicationId: string) {
+  const response = await fetch(
+    `/api/volunteer-applications/${encodeURIComponent(applicationId)}/activate`,
+    {
+      method: 'POST'
+    }
+  );
+
+  return readJson(response);
+}

@@ -151,6 +151,24 @@ if (!documentColumns.includes('rejection_reason')) {
 }
 
 db.exec(`
+  CREATE TABLE IF NOT EXISTS volunteers (
+  volunteer_id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL UNIQUE
+    REFERENCES volunteer_applications(application_id),
+  status TEXT NOT NULL,
+  credential TEXT NOT NULL UNIQUE,
+  activated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS volunteer_training (
+  application_id TEXT PRIMARY KEY
+    REFERENCES volunteer_applications(application_id),
+  interview_approved INTEGER NOT NULL DEFAULT 0,
+  training_completed INTEGER NOT NULL DEFAULT 0,
+  training_hours REAL NOT NULL DEFAULT 0,
+  training_date TEXT,
+  supervised_trip_completed INTEGER NOT NULL DEFAULT 0
+);
   CREATE TABLE IF NOT EXISTS volunteer_audit_log (
     audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
     application_id TEXT NOT NULL,
@@ -270,7 +288,91 @@ function buildAudit(requestId) {
       createdAt: item.created_at
     }));
 }
+function obterOpcoesComVoluntarios(needs, row) {
+  const options = getCompatibleOptions(needs);
 
+  if (!options.some(option => option.id === 'voluntario')) {
+    return options;
+  }
+
+  if (needs.some(need => need !== 'bengala')) {
+    return options;
+  }
+
+  const volunteers = db.prepare(`
+    SELECT v.volunteer_id, v.application_id,
+           a.availability, a.service_areas, a.vehicle_details
+    FROM volunteers v
+    JOIN volunteer_applications a
+      ON a.application_id = v.application_id
+    WHERE v.status = 'Ativo'
+      AND a.status = 'Ativo'
+  `).all();
+
+  const normalize = value => String(value)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+
+  const destination = normalize(row.destination);
+  const consultation = new Date(
+    normalizeDateTime(row.consultation_at)
+  );
+
+  const days = [
+    'domingo', 'segunda', 'terca', 'quarta',
+    'quinta', 'sexta', 'sabado'
+  ];
+
+  const day = days[consultation.getUTCDay()];
+  const minutes =
+    consultation.getUTCHours() * 60 +
+    consultation.getUTCMinutes();
+
+  const compatible = volunteers.filter(volunteer => {
+    if (!documentosValidados(volunteer.application_id)) {
+      return false;
+    }
+
+    const areas = normalize(volunteer.service_areas)
+      .split(/\s+e\s+|[,;]/)
+      .map(area => area.trim())
+      .filter(Boolean);
+
+    const availability = normalize(volunteer.availability);
+
+    const interval = availability.match(
+      /(\d{2}):(\d{2})\s*[-–]\s*(\d{2}):(\d{2})/
+    );
+
+    if (!interval || !availability.includes(day)) {
+      return false;
+    }
+
+    const start = Number(interval[1]) * 60 + Number(interval[2]);
+    const end = Number(interval[3]) * 60 + Number(interval[4]);
+
+    return (
+      areas.some(area => destination.includes(area)) &&
+      normalize(volunteer.vehicle_details).includes('ligeiro') &&
+      minutes - 45 >= start &&
+      minutes + 45 <= end
+    );
+  });
+
+  const additional = compatible.map(volunteer => ({
+    id: volunteer.volunteer_id,
+    label: `Voluntário ${volunteer.volunteer_id}`,
+    cost: '0,00 €',
+    recommended: false
+  }));
+
+  return [
+    ...options.filter(option => option.id === 'voluntario'),
+    ...additional,
+    ...options.filter(option => option.id !== 'voluntario')
+  ];
+}
 function rowToPedido(row) {
   const needs = JSON.parse(row.mobility_profile);
   const notifications = buildNotifications(row.request_id);
@@ -293,7 +395,7 @@ function rowToPedido(row) {
     notifications,
     smsConfirmation: buildSmsConfirmation(row.request_id),
     audit: buildAudit(row.request_id),
-    options: getCompatibleOptions(needs),
+    options: obterOpcoesComVoluntarios(needs, row),
     selection: trips[0]
       ? {
         optionId: trips[0].transportOptionId,
@@ -430,6 +532,41 @@ function validarSeguroAutomovel(expiresAt) {
   const today = Date.parse(`${nowIso().slice(0, 10)}T00:00:00Z`);
 
   return Number.isFinite(expiry) && expiry >= today;
+}
+function documentosValidados(applicationId) {
+  const required = [
+    'carta-conducao',
+    'seguro',
+    'termo-adesao',
+    'registo-criminal'
+  ];
+
+  const documents = db.prepare(`
+    SELECT document_type, status, issued_at, expires_at
+    FROM volunteer_documents
+    WHERE application_id = ?
+    ORDER BY created_at DESC, rowid DESC
+  `).all(applicationId);
+
+  return required.every(type => {
+    const document = documents.find(
+      doc => doc.document_type === type
+    );
+
+    if (!document || document.status !== 'Aprovado') {
+      return false;
+    }
+
+    if (type === 'seguro') {
+      return validarSeguroAutomovel(document.expires_at);
+    }
+
+    if (type === 'registo-criminal') {
+      return validarRegistoCriminal(document.issued_at);
+    }
+
+    return true;
+  });
 }
 const app = express();
 app.post('/api/volunteer-applications', express.json({ limit: '8mb' }), (req, res) => {
@@ -750,6 +887,262 @@ app.post(
 
       return res.status(500).json({
         error: 'Erro na validação do seguro.'
+      });
+    }
+  }
+);
+app.post(
+  '/api/volunteer-applications/:id/documents/approve',
+  express.json(),
+  (req, res) => {
+    if (!isTestEnvironment() && process.env.MOBICARE_DEMO !== '1') {
+      return res.status(403).json({
+        error: 'Funcionalidade disponível apenas em demonstração.'
+      });
+    }
+
+    const schema = z.object({
+      type: z.enum([
+        'carta-conducao',
+        'termo-adesao',
+        'registo-criminal'
+      ]),
+      reviewed: z.literal(true)
+    });
+
+    const parsed = schema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Confirme a revisão do documento.'
+      });
+    }
+
+    const applicationId = req.params.id;
+
+    const document = db.prepare(`
+      SELECT *
+      FROM volunteer_documents
+      WHERE application_id = ?
+      AND document_type = ?
+      ORDER BY created_at DESC, rowid DESC
+      LIMIT 1
+    `).get(applicationId, parsed.data.type);
+
+    if (!document) {
+      return res.status(404).json({
+        error: 'Documento não encontrado.'
+      });
+    }
+
+    if (
+      document.document_type === 'registo-criminal' &&
+      !validarRegistoCriminal(document.issued_at)
+    ) {
+      return res.status(422).json({
+        error: 'Certificado inválido.'
+      });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+
+    try {
+      db.prepare(`
+        UPDATE volunteer_documents
+        SET status = ?, rejection_reason = NULL
+        WHERE document_id = ?
+      `).run('Aprovado', document.document_id);
+
+      db.prepare(`
+        INSERT INTO volunteer_audit_log
+        (application_id, document_id, actor, action,
+         justification, created_at)
+        VALUES (?, ?, ?, ?, ?, ?)
+      `).run(
+        applicationId,
+        document.document_id,
+        'Técnico IPSS (demonstração)',
+        'Aprovação documental',
+        'Documento revisto',
+        nowIso()
+      );
+
+      db.exec('COMMIT');
+
+      return res.json({
+        documentStatus: 'Aprovado',
+        eligible: documentosValidados(applicationId)
+      });
+    } catch {
+      db.exec('ROLLBACK');
+
+      return res.status(500).json({
+        error: 'Não foi possível aprovar o documento.'
+      });
+    }
+  }
+);
+app.post(
+  '/api/volunteer-applications/:id/training',
+  express.json(),
+  (req, res) => {
+    if (!isTestEnvironment() && process.env.MOBICARE_DEMO !== '1') {
+      return res.status(403).json({
+        error: 'Funcionalidade disponível apenas em demonstração.'
+      });
+    }
+
+    const schema = z.object({
+      interviewApproved: z.boolean(),
+      trainingCompleted: z.boolean(),
+      trainingHours: z.number().min(0).max(100),
+      trainingDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+      supervisedTripCompleted: z.boolean()
+    });
+
+    const parsed = schema.safeParse(req.body);
+
+    if (!parsed.success) {
+      return res.status(400).json({
+        error: 'Dados de formação inválidos.'
+      });
+    }
+
+    const applicationId = req.params.id;
+    const data = parsed.data;
+
+    if (!documentosValidados(applicationId)) {
+      return res.status(422).json({
+        error: 'A documentação ainda não está validada.'
+      });
+    }
+
+    db.prepare(`
+      INSERT INTO volunteer_training
+      (application_id, interview_approved,
+       training_completed, training_hours,
+       training_date, supervised_trip_completed)
+      VALUES (?, ?, ?, ?, ?, ?)
+      ON CONFLICT(application_id) DO UPDATE SET
+        interview_approved = excluded.interview_approved,
+        training_completed = excluded.training_completed,
+        training_hours = excluded.training_hours,
+        training_date = excluded.training_date,
+        supervised_trip_completed = excluded.supervised_trip_completed
+    `).run(
+      applicationId,
+      Number(data.interviewApproved),
+      Number(data.trainingCompleted),
+      data.trainingHours,
+      data.trainingDate,
+      Number(data.supervisedTripCompleted)
+    );
+
+    return res.json({
+      message: 'Formação registada com sucesso.'
+    });
+  }
+);
+app.post(
+  '/api/volunteer-applications/:id/activate',
+  (req, res) => {
+    if (!isTestEnvironment() && process.env.MOBICARE_DEMO !== '1') {
+      return res.status(403).json({
+        error: 'Funcionalidade disponível apenas em demonstração.'
+      });
+    }
+
+    const applicationId = req.params.id;
+
+    const training = db.prepare(`
+      SELECT *
+      FROM volunteer_training
+      WHERE application_id = ?
+    `).get(applicationId);
+
+    if (
+      !documentosValidados(applicationId) ||
+      !training ||
+      !training.interview_approved ||
+      !training.training_completed ||
+      training.training_hours < 4 ||
+      !training.supervised_trip_completed ||
+      training.training_date > nowIso().slice(0, 10)
+    ) {
+      return res.status(422).json({
+        error: 'O candidato ainda não reúne os requisitos de ativação.'
+      });
+    }
+
+    const existing = db.prepare(`
+      SELECT volunteer_id, status, credential
+      FROM volunteers
+      WHERE application_id = ?
+    `).get(applicationId);
+
+    if (existing) {
+      return res.json({
+        volunteerId: existing.volunteer_id,
+        status: existing.status,
+        credential: existing.credential
+      });
+    }
+
+    db.exec('BEGIN IMMEDIATE');
+
+    try {
+      const row = db.prepare(`
+        SELECT MAX(CAST(SUBSTR(volunteer_id, 5) AS INTEGER)) AS last_id
+        FROM volunteers
+      `).get();
+
+      const nextId = Math.max(row.last_id ?? 54, 54) + 1;
+      const volunteerId = `VOL-${String(nextId).padStart(3, '0')}`;
+      const credential = randomUUID();
+
+      db.prepare(`
+        INSERT INTO volunteers
+        (volunteer_id, application_id, status, credential, activated_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(
+        volunteerId,
+        applicationId,
+        'Ativo',
+        credential,
+        nowIso()
+      );
+
+      db.prepare(`
+        UPDATE volunteer_applications
+        SET status = 'Ativo'
+        WHERE application_id = ?
+      `).run(applicationId);
+
+      db.prepare(`
+        INSERT INTO volunteer_audit_log
+        (application_id, actor, action, justification, created_at)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(
+        applicationId,
+        'Coordenador IPSS (demonstração)',
+        'Ativação de voluntário',
+        'Requisitos de ativação cumpridos',
+        nowIso()
+      );
+
+      db.exec('COMMIT');
+
+      return res.status(201).json({
+        volunteerId,
+        status: 'Ativo',
+        credential
+      });
+
+    } catch {
+      db.exec('ROLLBACK');
+
+      return res.status(500).json({
+        error: 'Não foi possível ativar o voluntário.'
       });
     }
   }
