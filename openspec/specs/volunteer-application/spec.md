@@ -1,7 +1,9 @@
 # volunteer-application Specification
 
 ## Purpose
-TBD - created by archiving change uc-09-s1-candidatura-voluntario. Update Purpose after archive.
+
+Gerir a submissão, documentação, validação e integração de
+candidatos a voluntário na rede MobiCare.
 
 ## Requirements
 
