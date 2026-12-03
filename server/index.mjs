@@ -91,6 +91,39 @@ db.exec(`
     VALUES ('MC-0205', 'Maria Ferreira', '912345678', '["acompanhante"]');
   INSERT OR IGNORE INTO utentes (card_id, name, phone, mobility_profile)
     VALUES ('MC-0087', 'Utente Registado', '913000087', '["bengala"]');
+  CREATE TABLE IF NOT EXISTS volunteer_applications (
+  application_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  cc TEXT NOT NULL,
+  nif TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  municipality TEXT NOT NULL,
+  availability TEXT NOT NULL,
+  service_areas TEXT NOT NULL,
+  vehicle_details TEXT NOT NULL,
+  criminal_record_declaration INTEGER NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS volunteer_documents (
+  document_id TEXT PRIMARY KEY,
+  application_id TEXT NOT NULL REFERENCES volunteer_applications(application_id),
+  document_type TEXT NOT NULL,
+  file_name TEXT NOT NULL,
+  file_content BLOB NOT NULL,
+  status TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS volunteer_notifications (
+  notification_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  application_id TEXT NOT NULL REFERENCES volunteer_applications(application_id),
+  recipient TEXT NOT NULL,
+  message TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
   CREATE TABLE IF NOT EXISTS audit_log (
     audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id TEXT REFERENCES trip_requests(request_id),
@@ -356,6 +389,122 @@ function processarRegressos() {
 }
 
 const app = express();
+app.post('/api/volunteer-applications', express.json({ limit: '8mb' }), (req, res) => {
+  const schema = z.object({
+    name: z.string().trim().min(2),
+    cc: z.string().regex(/^\d{8}$/),
+    nif: z.string().regex(/^\d{9}$/),
+    email: z.string().email(),
+    phone: z.string().min(9),
+    municipality: z.string().min(2),
+    availability: z.string().min(1),
+    serviceAreas: z.string().min(1),
+    vehicleDetails: z.string().min(1),
+    criminalRecordDeclaration: z.literal(true),
+    documents: z.array(z.object({
+      type: z.enum(['carta-conducao', 'seguro', 'termo-adesao']),
+      name: z.string().min(1),
+      content: z.string().min(1).max(2000000)
+    })).min(1).max(3)
+  });
+
+  const parsed = schema.safeParse(req.body);
+
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Dados da candidatura inválidos.'
+    });
+  }
+
+  const data = parsed.data;
+
+  if (!data.documents.some(doc => doc.type === 'carta-conducao')) {
+    return res.status(400).json({
+      error: 'É necessário anexar a carta de condução.'
+    });
+  }
+
+  const status = 'Pendente de Validação Documental';
+  const createdAt = nowIso();
+
+  db.exec('BEGIN IMMEDIATE');
+
+  try {
+    const row = db.prepare(`
+      SELECT MAX(CAST(SUBSTR(application_id, 6) AS INTEGER)) AS last_id
+      FROM volunteer_applications
+    `).get();
+
+    const nextId = Math.max(row.last_id ?? 51, 51) + 1;
+    const applicationId = `CAND-${String(nextId).padStart(3, '0')}`;
+
+    db.prepare(`
+      INSERT INTO volunteer_applications
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      applicationId,
+      data.name,
+      data.cc,
+      data.nif,
+      data.email,
+      data.phone,
+      data.municipality,
+      data.availability,
+      data.serviceAreas,
+      data.vehicleDetails,
+      1,
+      status,
+      createdAt
+    );
+
+    for (const document of data.documents) {
+      db.prepare(`
+        INSERT INTO volunteer_documents
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        randomUUID(),
+        applicationId,
+        document.type,
+        document.name,
+        Buffer.from(document.content, 'base64'),
+        'Pendente',
+        createdAt
+      );
+    }
+
+    const confirmation =
+      'Candidatura recebida. Checklist: carta de condução, ' +
+      'seguro automóvel, registo criminal e termo de adesão.';
+
+    const coordination =
+      'Nova candidatura disponível para triagem.';
+
+    const notification = db.prepare(`
+      INSERT INTO volunteer_notifications
+      (application_id, recipient, message, created_at)
+      VALUES (?, ?, ?, ?)
+    `);
+
+    notification.run(applicationId, data.email, confirmation, createdAt);
+    notification.run(applicationId, 'Coordenacao IPSS', coordination, createdAt);
+
+    db.exec('COMMIT');
+
+    return res.status(201).json({
+      applicationId,
+      status,
+      confirmation,
+      coordination
+    });
+
+  } catch {
+    db.exec('ROLLBACK');
+
+    return res.status(500).json({
+      error: 'Não foi possível registar a candidatura.'
+    });
+  }
+});
 app.use(express.json());
 
 app.get('/utentes', (req, res) => {

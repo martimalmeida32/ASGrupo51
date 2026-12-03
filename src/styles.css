@@ -285,3 +285,26 @@ button:focus-visible {
     padding: 0.75rem;
   }
 }
+.volunteer-form label {
+  display: block;
+  margin-bottom: 14px;
+}
+
+.volunteer-form input:not([type="checkbox"]) {
+  display: block;
+  width: 100%;
+  padding: 10px;
+  margin-top: 6px;
+  border: 1px solid #aebac5;
+  border-radius: 6px;
+  box-sizing: border-box;
+}
+
+.volunteer-form button[type="submit"] {
+  background: #005b96;
+  color: white;
+  padding: 12px 20px;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}

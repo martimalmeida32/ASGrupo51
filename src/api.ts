@@ -70,3 +70,39 @@ export async function selecionarTransporte(
   });
   return (await readJson(response)) as PedidoResponse;
 }
+export interface VolunteerApplicationInput {
+  name: string;
+  cc: string;
+  nif: string;
+  email: string;
+  phone: string;
+  municipality: string;
+  availability: string;
+  serviceAreas: string;
+  vehicleDetails: string;
+  criminalRecordDeclaration: boolean;
+  documents: {
+    type: 'carta-conducao' | 'seguro' | 'termo-adesao';
+    name: string;
+    content: string;
+  }[];
+}
+
+export interface VolunteerApplicationResponse {
+  applicationId: string;
+  status: string;
+  confirmation: string;
+  coordination: string;
+}
+
+export async function criarCandidatura(
+  input: VolunteerApplicationInput
+): Promise<VolunteerApplicationResponse> {
+  const response = await fetch('/api/volunteer-applications', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input)
+  });
+
+  return (await readJson(response)) as VolunteerApplicationResponse;
+}
