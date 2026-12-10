@@ -53,10 +53,33 @@ export async function registrarPedidoTelefonico(
   return (await readJson(response)) as PedidoResponse;
 }
 
-export async function obterOpcoes(requestId: string): Promise<TransportOption[]> {
+export async function obterOpcoes(requestId: string): Promise<{
+  options: import('./types').PedidoResponse['options'];
+  status: import('./types').PedidoResponse['status'];
+}> {
   const response = await fetch(`/pedidos/${encodeURIComponent(requestId)}/opcoes`);
-  const payload = (await readJson(response)) as { options: TransportOption[] };
-  return payload.options;
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error ?? 'Não foi possível consultar as opções de transporte.');
+  }
+
+  return response.json();
+}
+
+export class ConflitoDeAlocacao extends Error {
+  readonly options: import('./types').PedidoResponse['options'];
+  readonly pedido?: import('./types').PedidoResponse;
+
+  constructor(
+    message: string,
+    options: import('./types').PedidoResponse['options'],
+    pedido?: import('./types').PedidoResponse
+  ) {
+    super(message);
+    this.options = options;
+    this.pedido = pedido;
+  }
 }
 
 export async function selecionarTransporte(
@@ -68,6 +91,16 @@ export async function selecionarTransporte(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ optionId })
   });
+  if (response.status === 409) {
+    const body = await response.clone().json().catch(() => null);
+    if (Array.isArray(body?.options)) {
+      throw new ConflitoDeAlocacao(
+        body.error ?? 'O meio selecionado ficou indisponível.',
+        body.options,
+        body.pedido
+      );
+    }
+  }
   return (await readJson(response)) as PedidoResponse;
 }
 export interface VolunteerApplicationInput {

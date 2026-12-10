@@ -17,8 +17,6 @@ The system SHALL filter available transport by mobility (BR-02), show costs, and
 
 - **THEN** em menos de 3 segundos (RNF-03), o sistema apresenta as opções ordenadas rigorosamente pela cascata da regra BR-04: 1.º Voluntário (recomendado, custo 0,00 €), 2.º Viatura Adaptada de Parceiro e 3.º Operador Profissional
 
-
-
 #### Scenario: TC-UC02-02 — Exclusividade de operador profissional para maca ou cuidados especiais
 
 - **GIVEN** o pedido #PED-108 exige maca e existem voluntários com veículo ligeiro e operadores profissionais disponíveis
@@ -27,8 +25,6 @@ The system SHALL filter available transport by mobility (BR-02), show costs, and
 
 - **THEN** a lista apresenta apenas operadores profissionais credenciados com maca e equipa com formação de suporte (BR-03)
 
-
-
 #### Scenario: TC-UC02-04 — Aviso prévio de subsidiariedade TNUD / Táxi Municipal
 
 - **GIVEN** o pedido #PED-110 está sinalizado como potencialmente elegível para apoio público
@@ -36,8 +32,6 @@ The system SHALL filter available transport by mobility (BR-02), show costs, and
 - **WHEN** o utente abre o ecrã de seleção de transporte
 
 - **THEN** o sistema apresenta em destaque um aviso que recomenda recorrer primeiro ao transporte não urgente do SNS ou ao Táxi Saúde +65, antes da alocação de meios da rede MobiCare (BR-10)
-
-
 
 #### Scenario: Recálculo após alteração dos dados do pedido
 
@@ -54,3 +48,23 @@ Upon confirmation of the chosen transport option, the system SHALL update the re
 - **GIVEN** as opções de transporte compatíveis para o pedido #PED-104 são apresentadas ao utente
 - **WHEN** o utente seleciona a opção recomendada (Voluntário Carlos Mendes) e confirma a marcação
 - **THEN** o pedido #PED-104 transita para «Confirmado» e são criadas duas viagens autónomas na base de dados (BR-05): viagem de ida #VG-201 (recolha às 09:45) e viagem de regresso #VG-202 (em modo estafeta flexível), notificando o voluntário e a coordenação
+
+### Requirement: UC-02-REQ-03 — Disponibilidade e encaminhamento sem opção
+
+The system SHALL list only compatible transport options with available capacity for the requested time window, in cascade order (BR-02, BR-04). If no option is available, it SHALL mark the request as «Sem opção», display the IPSS referral message, and place the request at the top of the UC-07 priority queue without creating trips.
+
+#### Scenario: TC-UC02-05 — Encaminhamento automático para a IPSS quando não há meios disponíveis
+
+- **GIVEN** o pedido #PED-112 exige «Cadeira de rodas + Oxigénio medicinal» e nenhum voluntário, parceiro ou operador compatível tem capacidade disponível na janela horária
+- **WHEN** o sistema pesquisa opções compatíveis para o pedido
+- **THEN** apresenta «Sem opção automática disponível — encaminhado para a coordenação da IPSS», muda o estado para «Sem opção», coloca o pedido no topo da fila prioritária do UC-07 e não cria viagens
+
+### Requirement: UC-02-REQ-04 — Conflito de alocação na confirmação
+
+The system SHALL recheck capacity when confirming the selected transport. If the option has become unavailable, it SHALL reject the allocation, inform the user, and refresh the available options. If the refreshed list is empty, it SHALL apply UC-02-REQ-03.
+
+#### Scenario: O meio escolhido é atribuído entretanto a outro pedido
+
+- **GIVEN** o utente selecionou um meio disponível e existe pelo menos uma alternativa compatível
+- **WHEN** outro pedido ocupa a capacidade desse meio para a mesma janela antes da confirmação
+- **THEN** o sistema informa o utente do conflito, atualiza a lista sem o meio ocupado e permite escolher uma alternativa, sem criar viagens para a seleção recusada

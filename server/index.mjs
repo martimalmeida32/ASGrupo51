@@ -227,6 +227,7 @@ function isTestEnvironment() {
 }
 
 function statusLabel(status) {
+  if (status === SEM_OPCAO_STATUS) return 'Sem opção';
   if (status === INITIAL_STATUS) return INITIAL_STATUS_LABEL;
   if (status === CONFIRMED_STATUS) return CONFIRMED_STATUS_LABEL;
   return status;
@@ -288,7 +289,7 @@ function buildAudit(requestId) {
       createdAt: item.created_at
     }));
 }
-function obterOpcoesComVoluntarios(needs, row) {
+function obterOpcoesCompativeis(needs, row) {
   const options = getCompatibleOptions(needs);
 
   if (!options.some(option => option.id === 'voluntario')) {
@@ -373,6 +374,50 @@ function obterOpcoesComVoluntarios(needs, row) {
     ...options.filter(option => option.id !== 'voluntario')
   ];
 }
+function obterOpcoesComVoluntarios(needs, row) {
+  if (row.status === SEM_OPCAO_STATUS) return [];
+  const options = obterOpcoesCompativeis(needs, row);
+
+  if (row.status !== INITIAL_STATUS || options.length === 0) {
+    return options;
+  }
+
+  const reservasSobrepostas = db.prepare(`
+    SELECT DISTINCT t.transport_option_id
+    FROM trips t
+    JOIN trip_requests pedido ON pedido.request_id = t.request_id
+    WHERE t.direction = 'OUTBOUND'
+      AND t.request_id <> ?
+      AND ABS(unixepoch(pedido.consultation_at) - unixepoch(?)) < 90 * 60
+  `).all(row.request_id, normalizeDateTime(row.consultation_at));
+
+  const meiosOcupados = new Set(
+    reservasSobrepostas.map((reserva) => reserva.transport_option_id)
+  );
+
+  return options.filter((option) => !meiosOcupados.has(option.id));
+}
+
+const SEM_OPCAO_STATUS = 'SEM_OPCAO';
+const SEM_OPCAO_MESSAGE =
+  'Sem opção automática disponível — encaminhado para a coordenação da IPSS';
+
+function encaminharSemOpcao(row) {
+  const update = db.prepare(`
+    UPDATE trip_requests SET status = ?
+    WHERE request_id = ? AND status = ?
+  `).run(SEM_OPCAO_STATUS, row.request_id, INITIAL_STATUS);
+
+  if (update.changes > 0) {
+    db.prepare(`
+      INSERT INTO notifications (request_id, recipient, message, created_at)
+      VALUES (?, ?, ?, ?)
+    `).run(row.request_id, 'coordenacao@acompanhar.pt', SEM_OPCAO_MESSAGE, nowIso());
+  }
+
+  return db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(row.request_id);
+}
+
 function rowToPedido(row) {
   const needs = JSON.parse(row.mobility_profile);
   const notifications = buildNotifications(row.request_id);
@@ -1303,6 +1348,13 @@ app.post('/pedidos', (req, res) => {
         'INSERT INTO notifications (request_id, recipient, message, created_at) VALUES (?, ?, ?, ?)'
       ).run(requestId, recipient, `Novo pedido ${requestId} para ${destination.name} em ${consultationAt}.`, createdAt);
     });
+    const findRequest = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?');
+    for (const requestId of requestIds) {
+      const row = findRequest.get(requestId);
+      if (obterOpcoesComVoluntarios(needs, row).length === 0) {
+        encaminharSemOpcao(row);
+      }
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -1403,28 +1455,62 @@ app.post('/pedidos/:id/selecao', (req, res) => {
     });
   }
 
-  const row = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(req.params.id);
-  if (!row) return res.status(404).json({ error: 'Pedido não encontrado.' });
-
-  const pedido = rowToPedido(row);
-  const option = pedido.options.find((item) => item.id === parsed.data.optionId);
-  if (!option) return res.status(400).json({ error: 'Opção de transporte não compatível.' });
-
-  const existingTrips = buildTrips(row.request_id);
-  if (existingTrips.length > 0) {
-    return res.status(200).json(buildSeriesResponse(row));
-  }
-
-  const createdAt = nowIso();
-  const count = db.prepare('SELECT COUNT(*) AS total FROM trips').get().total;
-  const pickup = new Date(normalizeDateTime(row.consultation_at));
-  pickup.setUTCMinutes(pickup.getUTCMinutes() - 45);
-  const pickupAt = pickup.toISOString().slice(0, 16);
-  const outboundId = `VG-${201 + count}`;
-  const returnId = `VG-${202 + count}`;
-
-  db.exec('BEGIN');
+  db.exec('BEGIN IMMEDIATE');
   try {
+    const row = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(req.params.id);
+    if (!row) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'Pedido não encontrado.' });
+    }
+
+    if (buildTrips(row.request_id).length > 0) {
+      const confirmed = buildSeriesResponse(row);
+      db.exec('COMMIT');
+      return res.status(200).json(confirmed);
+    }
+
+    if (row.status !== INITIAL_STATUS) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'O pedido já não está a escolher o meio.' });
+    }
+
+    const needs = JSON.parse(row.mobility_profile);
+    const options = obterOpcoesComVoluntarios(needs, row);
+    const option = options.find((item) => item.id === parsed.data.optionId);
+
+    if (!option) {
+      const compatible = obterOpcoesCompativeis(needs, row)
+        .some((item) => item.id === parsed.data.optionId);
+      if (compatible && options.length === 0) {
+        const referred = buildSeriesResponse(encaminharSemOpcao(row));
+        db.exec('COMMIT');
+        return res.status(409).json({
+          error: SEM_OPCAO_MESSAGE,
+          options: [],
+          pedido: referred
+        });
+      }
+
+      db.exec('ROLLBACK');
+
+      if (!compatible) {
+        return res.status(400).json({ error: 'Opção de transporte não compatível.' });
+      }
+
+      return res.status(409).json({
+        error: 'O meio selecionado ficou indisponível. Escolha outra opção.',
+        options
+      });
+    }
+
+    const createdAt = nowIso();
+    const count = db.prepare('SELECT COUNT(*) AS total FROM trips').get().total;
+    const pickup = new Date(normalizeDateTime(row.consultation_at));
+    pickup.setUTCMinutes(pickup.getUTCMinutes() - 45);
+    const pickupAt = pickup.toISOString().slice(0, 16);
+    const outboundId = `VG-${201 + count}`;
+    const returnId = `VG-${202 + count}`;
+
     db.prepare('UPDATE trip_requests SET status = ? WHERE request_id = ?').run(
       CONFIRMED_STATUS,
       row.request_id
@@ -1458,14 +1544,49 @@ app.post('/pedidos/:id/selecao', (req, res) => {
     throw error;
   }
 
-  const updated = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(row.request_id);
+  const updated = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(req.params.id);
   return res.status(201).json(buildSeriesResponse(updated));
 });
 
 app.get('/pedidos/:id/opcoes', (req, res) => {
-  const pedido = findPedido(req.params.id);
-  if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado.' });
-  return res.json({ requestId: pedido.requestId, options: pedido.options });
+  const findRequest = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?');
+  let row = findRequest.get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Pedido não encontrado.' });
+
+  let pedido = rowToPedido(row);
+  if (row.status === INITIAL_STATUS && pedido.options.length === 0) {
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      row = findRequest.get(req.params.id);
+      if (row.status === INITIAL_STATUS && rowToPedido(row).options.length === 0) {
+        row = encaminharSemOpcao(row);
+      }
+      pedido = rowToPedido(row);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
+  return res.json({
+    requestId: pedido.requestId,
+    options: pedido.options,
+    status: pedido.status,
+    referralMessage: row.status === SEM_OPCAO_STATUS ? SEM_OPCAO_MESSAGE : null
+  });
+});
+
+app.get('/coordenacao/fila/sem-opcao', (_req, res) => {
+  const rows = db.prepare(`
+    SELECT p.*
+    FROM trip_requests p
+    JOIN notifications n ON n.request_id = p.request_id AND n.message = ?
+    WHERE p.status = ?
+    ORDER BY n.rowid DESC
+  `).all(SEM_OPCAO_MESSAGE, SEM_OPCAO_STATUS);
+
+  return res.json({ requests: rows.map(rowToPedido) });
 });
 
 app.get('/pedidos/:id', (req, res) => {
