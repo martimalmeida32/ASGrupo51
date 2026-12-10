@@ -64,6 +64,48 @@ test('TC-UC07-02 — Justifica a atribuição direta e regista o técnico autent
   });
 });
 
+test('UC-07 — Só permite atribuir o operador profissional quando fica no topo da cascata', async ({ page }) => {
+  const api = page.request;
+  await iniciarSessaoCoordenacao(api);
+  const consulta = dataFutura(49);
+  const requestId = await criarPedido(api, consulta);
+  const endereco = `/coordenacao/pedidos/${requestId}/atribuicao`;
+  const data = { optionId: 'operador-profissional' };
+
+  const comVoluntarioDisponivel = await api.post(endereco, { data });
+  expect(comVoluntarioDisponivel.status()).toBe(400);
+
+  const pedidoVoluntario = await criarPedido(api, consulta);
+  const voluntario = await api.post(`/coordenacao/pedidos/${pedidoVoluntario}/atribuicao`, {
+    data: { optionId: 'voluntario' }
+  });
+  expect(voluntario.status()).toBe(201);
+
+  const comViaturaDisponivel = await api.post(endereco, { data });
+  expect(comViaturaDisponivel.status()).toBe(400);
+  expect(await comViaturaDisponivel.json()).toMatchObject({
+    error: 'Ainda há um meio de nível superior disponível na cascata.'
+  });
+  const pendente = await api.get(`/pedidos/${requestId}`);
+  expect(await pendente.json()).toMatchObject({ status: 'A escolher o meio', trips: [], audit: [] });
+
+  await abrirAtribuicao(page, requestId);
+  const profissional = page.getByLabel('Meio de transporte').locator('option[value="operador-profissional"]');
+  await expect(profissional).toBeDisabled();
+
+  const pedidoViatura = await criarPedido(api, consulta);
+  const viatura = await api.post(`/coordenacao/pedidos/${pedidoViatura}/atribuicao`, {
+    data: { optionId: 'viatura-adaptada' }
+  });
+  expect(viatura.status()).toBe(201);
+
+  await abrirAtribuicao(page, requestId);
+  await expect(profissional).toBeEnabled();
+  const confirmado = await api.post(endereco, { data });
+  expect(confirmado.status()).toBe(201);
+  expect(await confirmado.json()).toMatchObject({ status: 'Confirmado', selection: data });
+});
+
 test('TC-UC07-03 — Recusa uma viatura já atribuída e atualiza as alternativas', async ({ page, request }) => {
   await iniciarSessaoCoordenacao(request);
   await iniciarSessaoCoordenacao(page.request);

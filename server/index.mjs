@@ -1635,6 +1635,13 @@ function confirmarTransporte(req, res, manual = false) {
       });
     }
 
+    if (manual && option.id === 'operador-profissional' && options[0].id !== option.id) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({
+        error: 'Ainda há um meio de nível superior disponível na cascata.'
+      });
+    }
+
     const createdAt = nowIso();
     const count = db.prepare('SELECT COUNT(*) AS total FROM trips').get().total;
     const pickup = new Date(normalizeDateTime(row.consultation_at));

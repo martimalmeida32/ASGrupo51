@@ -289,7 +289,14 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
             Meio de transporte
             <select aria-label="Meio de transporte" value={optionId} disabled={ocupado} onChange={(event) => escolherMeio(event.target.value)}>
               <option value="">Selecionar meio</option>
-              {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+              {options.map((option, index) => {
+                const bloqueadoPelaCascata = option.id === 'operador-profissional' && index > 0;
+                return (
+                  <option key={option.id} value={option.id} disabled={bloqueadoPelaCascata}>
+                    {option.label}{bloqueadoPelaCascata && ' — há um meio prioritário disponível'}
+                  </option>
+                );
+              })}
             </select>
           </label>
           {viaturaSelecionada && (
