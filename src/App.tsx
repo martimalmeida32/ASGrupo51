@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { atualizarMobilidade, criarPedido, obterOpcoes, selecionarTransporte } from './api';
+import { atualizarDadosPedido, criarPedido, obterOpcoes, selecionarTransporte } from './api';
 import { enqueuePedido, listarPedidosPendentes, removerPedidoPendente } from './offline';
 import type { PedidoPendente } from './offline';
 import TechnicianConsole from './TechnicianConsole';
@@ -233,7 +233,7 @@ export default function App() {
     }
   }
 
-  async function handleUpdateMobility() {
+  async function handleUpdateRequest() {
     if (!result || selectionLoading || loading) return;
 
     if (mobilityNeeds.length === 0) {
@@ -244,12 +244,18 @@ export default function App() {
     setSelectionError('');
     setSelectionLoading(true);
     try {
-      const updated = await atualizarMobilidade(result.requestId, mobilityNeeds);
+      const updated = await atualizarDadosPedido(result.requestId, {
+        destinationId,
+        customDestination: customDestination ?? undefined,
+        consultationAt,
+        mobilityNeeds,
+        publicSupportRequest
+      });
       setResult(updated);
       setSelectedOptionId('');
     } catch (cause) {
       setSelectionError(
-        cause instanceof Error ? cause.message : 'Não foi possível atualizar a mobilidade.'
+        cause instanceof Error ? cause.message : 'Não foi possível atualizar o pedido.'
       );
     } finally {
       setSelectionLoading(false);
@@ -593,10 +599,10 @@ export default function App() {
                   <button
                     type="button"
                     disabled={selectionLoading || loading}
-                    onClick={handleUpdateMobility}
+                    onClick={handleUpdateRequest}
                     data-testid="update-mobility"
                   >
-                    Atualizar opções com a mobilidade do formulário
+                    Atualizar pedido e recalcular opções
                   </button>
                   <button
                     type="button"

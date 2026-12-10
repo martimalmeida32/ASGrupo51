@@ -51,3 +51,39 @@ test('UC-02-S2 — Recalcula o transporte mantendo a referência do pedido', asy
   await expect(page.getByTestId('select-transport-operador-profissional')).toBeVisible();
   await expect(page.getByTestId('confirm-selection')).toBeDisabled();
 });
+
+test('UC-02-S2 — Corrige destino e data no mesmo pedido', async ({ page }) => {
+  await preencherPedido(page, 'bengala');
+  await page.getByTestId('public-support-request').check();
+  await page.getByTestId('submit-pedido').click();
+
+  await expect(page.getByTestId('public-support-guidance')).toBeVisible();
+  const referencia = await page.getByTestId('request-id').innerText();
+  const requestId = referencia.replace(/^#/, '');
+
+  const novaData = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000)
+    .toISOString()
+    .slice(0, 16);
+
+  await page.getByTestId('destination-hospital-sao-joao').click();
+  await page.getByTestId('consultation-at').fill(novaData);
+
+  const atualizacao = page.waitForResponse((response) =>
+    response.request().method() === 'PATCH' &&
+    new URL(response.url()).pathname === `/pedidos/${requestId}/dados`
+  );
+
+  await page.getByTestId('update-mobility').click();
+  expect((await atualizacao).ok()).toBe(true);
+  await expect(page.getByTestId('request-id')).toHaveText(referencia);
+  await expect(page.getByTestId('public-support-guidance')).toHaveCount(0);
+
+  const pedido = await page.request.get(`/pedidos/${requestId}`);
+  expect(pedido.ok()).toBe(true);
+  expect(await pedido.json()).toMatchObject({
+    requestId,
+    destination: expect.stringContaining('São João'),
+    consultationAt: `${novaData}:00Z`,
+    publicSupportEligible: false
+  });
+});

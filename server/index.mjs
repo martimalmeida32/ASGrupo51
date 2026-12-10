@@ -1313,31 +1313,82 @@ app.post('/pedidos', (req, res) => {
   return res.status(201).json(buildSeriesResponse(firstRow));
 });
 
-app.patch('/pedidos/:id/mobilidade', (req, res) => {
-  const parsed = z.object({
-    mobilityNeeds: z.array(z.string()).min(1)
-  }).safeParse(req.body);
-
-  if (!parsed.success || parsed.data.mobilityNeeds.some((id) => !MOBILITY_NEED_IDS.includes(id))) {
-    return res.status(400).json({ error: 'Perfil de mobilidade inválido.' });
-  }
-
+app.patch('/pedidos/:id/dados', (req, res) => {
   const requestId = req.params.id;
   const findRequest = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?');
+  const current = findRequest.get(requestId);
 
-  if (!findRequest.get(requestId)) {
+  if (!current) {
     return res.status(404).json({ error: 'Pedido não encontrado.' });
   }
+  if (current.status !== INITIAL_STATUS) {
+    return res.status(409).json({
+      error: 'O pedido só pode ser corrigido enquanto está a escolher o meio.'
+    });
+  }
 
-  const needs = [...new Set(parsed.data.mobilityNeeds)];
+  const parsed = pedidoSchema.safeParse({
+    ...req.body,
+    userId: current.user_id,
+    requesterType: current.requester_type
+  });
+
+  if (!parsed.success) {
+    return res.status(400).json({
+      error: 'Dados do pedido inválidos.',
+      details: parsed.error.issues.map((issue) => issue.message)
+    });
+  }
+
+  const input = parsed.data;
+  const isCustom = input.destinationId === CUSTOM_DESTINATION_ID;
+  const destination = isCustom
+    ? { id: CUSTOM_DESTINATION_ID, name: input.customDestination?.trim() ?? '' }
+    : DESTINATIONS.find((item) => item.id === input.destinationId);
+
+  if (!destination?.name) {
+    return res.status(400).json({ error: 'A unidade de saúde selecionada não está no catálogo.' });
+  }
+
+  const consultationAt = normalizeDateTime(input.consultationAt);
+  const dateChanged = Date.parse(consultationAt) !== Date.parse(current.consultation_at);
+
+  if (dateChanged) {
+    const advance = validateAdvance(consultationAt, nowIso());
+    if (!advance.valid) return res.status(422).json({ error: advance.message });
+  }
+
+  const publicSupport = shouldFlagPublicSupport(
+    destination.id,
+    destination.name,
+    input.publicSupportRequest
+  );
+  const validationLabel = [
+    isCustom ? CUSTOM_DESTINATION_LABEL : null,
+    publicSupport ? PUBLIC_SUPPORT_LABEL : null
+  ].filter(Boolean).join(' · ') || null;
+  const needs = [...new Set(input.mobilityNeeds)];
+
   const updated = db.prepare(
-    'UPDATE trip_requests SET mobility_profile = ? WHERE request_id = ? AND status = ?'
-  ).run(JSON.stringify(needs), requestId, INITIAL_STATUS);
+    `UPDATE trip_requests
+     SET destination_id = ?, destination = ?, consultation_at = ?, mobility_profile = ?,
+         custom_destination = ?, validation_label = ?, public_support_flag = ?, planned_end = ?
+     WHERE request_id = ? AND status = ?`
+  ).run(
+    destination.id,
+    destination.name,
+    dateChanged ? consultationAt : current.consultation_at,
+    JSON.stringify(needs),
+    isCustom ? 1 : 0,
+    validationLabel,
+    publicSupport ? 1 : 0,
+    dateChanged ? consultaFimPrevisto(consultationAt) : current.planned_end,
+    requestId,
+    INITIAL_STATUS
+  );
 
   if (updated.changes === 0) {
-    return res.status(409).json({
-      error: 'O perfil só pode ser alterado enquanto o pedido está a escolher o meio.'
-    });
+    return res.status(409).json({ error: 'O estado do pedido mudou. Volte a consultar o pedido.' });
   }
 
   return res.json(buildSeriesResponse(findRequest.get(requestId)));
