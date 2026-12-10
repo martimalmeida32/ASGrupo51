@@ -1,3 +1,4 @@
+import { credenciaisCoordenacao } from './tests/coordenacao-fixture';
 import { defineConfig, devices } from '@playwright/test';
 import { join } from 'node:path';
 
@@ -20,6 +21,8 @@ export default defineConfig({
     reuseExistingServer: false,
     timeout: 120_000,
     env: {
+      COORDENACAO_USERNAME: credenciaisCoordenacao.username,
+      COORDENACAO_PASSWORD: credenciaisCoordenacao.password,
       PORT: '3001',
       MOBICARE_DB: join(process.cwd(), 'data', 'test.db'),
       MOBICARE_RESET_DB: '1',

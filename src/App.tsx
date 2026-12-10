@@ -1,3 +1,4 @@
+import PainelCoordenacao from './PainelCoordenacao';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ConflitoDeAlocacao, atualizarDadosPedido, criarPedido, obterOpcoes, selecionarTransporte } from './api';
@@ -27,6 +28,12 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export default function App() {
+  return window.location.pathname === '/coordenacao'
+    ? <PainelCoordenacao />
+    : <PortalUtente />;
+}
+
+function PortalUtente() {
   const submissionId = useRef(
     globalThis.crypto?.randomUUID?.() ?? `sub-${Date.now()}`
   );
