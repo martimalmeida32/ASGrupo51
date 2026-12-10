@@ -1313,6 +1313,36 @@ app.post('/pedidos', (req, res) => {
   return res.status(201).json(buildSeriesResponse(firstRow));
 });
 
+app.patch('/pedidos/:id/mobilidade', (req, res) => {
+  const parsed = z.object({
+    mobilityNeeds: z.array(z.string()).min(1)
+  }).safeParse(req.body);
+
+  if (!parsed.success || parsed.data.mobilityNeeds.some((id) => !MOBILITY_NEED_IDS.includes(id))) {
+    return res.status(400).json({ error: 'Perfil de mobilidade inválido.' });
+  }
+
+  const requestId = req.params.id;
+  const findRequest = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?');
+
+  if (!findRequest.get(requestId)) {
+    return res.status(404).json({ error: 'Pedido não encontrado.' });
+  }
+
+  const needs = [...new Set(parsed.data.mobilityNeeds)];
+  const updated = db.prepare(
+    'UPDATE trip_requests SET mobility_profile = ? WHERE request_id = ? AND status = ?'
+  ).run(JSON.stringify(needs), requestId, INITIAL_STATUS);
+
+  if (updated.changes === 0) {
+    return res.status(409).json({
+      error: 'O perfil só pode ser alterado enquanto o pedido está a escolher o meio.'
+    });
+  }
+
+  return res.json(buildSeriesResponse(findRequest.get(requestId)));
+});
+
 app.post('/pedidos/:id/selecao', (req, res) => {
   const parsed = z.object({ optionId: z.string().min(1) }).safeParse(req.body);
   if (!parsed.success) {

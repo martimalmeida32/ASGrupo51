@@ -187,3 +187,21 @@ export async function ativarVoluntario(applicationId: string) {
 
   return readJson(response);
 }
+
+export async function atualizarMobilidade(
+  requestId: string,
+  mobilityNeeds: import('./types').CreatePedidoInput['mobilityNeeds']
+): Promise<import('./types').PedidoResponse> {
+  const response = await fetch(`/pedidos/${encodeURIComponent(requestId)}/mobilidade`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mobilityNeeds })
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => null);
+    throw new Error(body?.error ?? 'Não foi possível atualizar o perfil de mobilidade.');
+  }
+
+  return response.json();
+}

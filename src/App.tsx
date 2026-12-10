@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { criarPedido, obterOpcoes, selecionarTransporte } from './api';
+import { atualizarMobilidade, criarPedido, obterOpcoes, selecionarTransporte } from './api';
 import { enqueuePedido, listarPedidosPendentes, removerPedidoPendente } from './offline';
 import type { PedidoPendente } from './offline';
 import TechnicianConsole from './TechnicianConsole';
@@ -230,6 +230,29 @@ export default function App() {
       setError(cause instanceof Error ? cause.message : 'Não foi possível registar o pedido.');
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function handleUpdateMobility() {
+    if (!result || selectionLoading || loading) return;
+
+    if (mobilityNeeds.length === 0) {
+      setSelectionError('Indique pelo menos uma necessidade de mobilidade.');
+      return;
+    }
+
+    setSelectionError('');
+    setSelectionLoading(true);
+    try {
+      const updated = await atualizarMobilidade(result.requestId, mobilityNeeds);
+      setResult(updated);
+      setSelectedOptionId('');
+    } catch (cause) {
+      setSelectionError(
+        cause instanceof Error ? cause.message : 'Não foi possível atualizar a mobilidade.'
+      );
+    } finally {
+      setSelectionLoading(false);
     }
   }
 
@@ -511,6 +534,10 @@ export default function App() {
                   <p className="success" data-testid="public-support-message">
                     {result.publicSupportMessage}
                   </p>
+                  <p data-testid="public-support-guidance">
+                    Recorra primeiro ao transporte não urgente do SNS (TNUD) ou ao Táxi Saúde
+                    Municipal (+65), antes de confirmar uma opção da rede MobiCare.
+                  </p>
                 </>
               ) : null}
               {result.requests && result.requests.length > 1 ? (
@@ -563,6 +590,14 @@ export default function App() {
                       {selectionError}
                     </p>
                   ) : null}
+                  <button
+                    type="button"
+                    disabled={selectionLoading || loading}
+                    onClick={handleUpdateMobility}
+                    data-testid="update-mobility"
+                  >
+                    Atualizar opções com a mobilidade do formulário
+                  </button>
                   <button
                     type="button"
                     className="primary"
