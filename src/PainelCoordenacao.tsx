@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import type { PedidoResponse } from './types';
 
 type Meio = PedidoResponse['options'][number];
@@ -17,7 +18,10 @@ type Painel = {
   withoutOptionCount: number;
 };
 
+class SessaoExpirada extends Error {}
+
 async function lerResposta<T>(response: Response): Promise<T> {
+  if (response.status === 401) throw new SessaoExpirada();
   const data = await response.json();
   if (!response.ok) {
     throw new Error(data.error ?? 'Não foi possível concluir a operação.');
@@ -26,10 +30,84 @@ async function lerResposta<T>(response: Response): Promise<T> {
 }
 
 async function carregarPedidos(signal?: AbortSignal) {
-  return lerResposta<Painel>(await fetch('/coordenacao/pedidos', { signal }));
+  return lerResposta<Painel>(await fetch('/coordenacao/pedidos', { signal, cache: 'no-store' }));
 }
 
 export default function PainelCoordenacao() {
+  const [sessao, setSessao] = useState<'a-verificar' | 'anonima' | 'autenticada'>('a-verificar');
+  const [erro, setErro] = useState('');
+  const [aEntrar, setAEntrar] = useState(false);
+  const voltarAoLogin = useCallback(() => setSessao('anonima'), []);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch('/coordenacao/sessao', { signal: controller.signal, cache: 'no-store' })
+      .then((response) => {
+        if (response.ok) setSessao('autenticada');
+        else if (response.status === 401) voltarAoLogin();
+        else throw new Error('Não foi possível verificar a sessão.');
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setErro('Não foi possível verificar a sessão.');
+          voltarAoLogin();
+        }
+      });
+    return () => controller.abort();
+  }, [voltarAoLogin]);
+
+  async function iniciarSessao(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const dados = new FormData(form);
+    setAEntrar(true);
+    setErro('');
+    try {
+      const response = await fetch('/coordenacao/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          username: dados.get('username'),
+          password: dados.get('password')
+        })
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        throw new Error(body?.error ?? 'Não foi possível iniciar sessão.');
+      }
+      form.reset();
+      setSessao('autenticada');
+    } catch (cause) {
+      setErro(cause instanceof Error ? cause.message : 'Não foi possível iniciar sessão.');
+    } finally {
+      setAEntrar(false);
+    }
+  }
+
+  if (sessao === 'a-verificar') return <main><p>A verificar a sessão…</p></main>;
+  if (sessao === 'autenticada') return <PainelAutenticado voltarAoLogin={voltarAoLogin} />;
+
+  return (
+    <main>
+      <h1>Acesso à coordenação da IPSS</h1>
+      {erro && <p role="alert">{erro}</p>}
+      <form onSubmit={iniciarSessao}>
+        <label>
+          Utilizador
+          <input name="username" autoComplete="username" required />
+        </label>
+        <label>
+          Palavra-passe
+          <input name="password" type="password" autoComplete="current-password" required />
+        </label>
+        <button type="submit" disabled={aEntrar}>Iniciar sessão</button>
+      </form>
+      <a href="/">Voltar ao portal do utente</a>
+    </main>
+  );
+}
+
+function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
   const [painel, setPainel] = useState<Painel | null>(null);
   const [concelho, setConcelho] = useState('');
   const [hospital, setHospital] = useState('');
@@ -45,11 +123,12 @@ export default function PainelCoordenacao() {
     const controller = new AbortController();
     carregarPedidos(controller.signal).then(setPainel).catch((cause) => {
       if (!controller.signal.aborted) {
+        if (cause instanceof SessaoExpirada) return voltarAoLogin();
         setErro(cause instanceof Error ? cause.message : 'Erro ao carregar pedidos.');
       }
     });
     return () => controller.abort();
-  }, []);
+  }, [voltarAoLogin]);
 
   const pedidos = painel?.requests ?? [];
   const concelhos = [...new Set(pedidos.flatMap((item) => item.municipality ? [item.municipality] : []))].sort();
@@ -72,6 +151,7 @@ export default function PainelCoordenacao() {
       const response = await fetch(`/coordenacao/pedidos/${encodeURIComponent(item.requestId)}/opcoes`);
       setOptions((await lerResposta<{ options: Meio[] }>(response)).options);
     } catch (cause) {
+      if (cause instanceof SessaoExpirada) return voltarAoLogin();
       setErro(cause instanceof Error ? cause.message : 'Erro ao consultar meios.');
     } finally {
       setOcupado(false);
@@ -97,7 +177,22 @@ export default function PainelCoordenacao() {
       setOptionId('');
       setPainel(await carregarPedidos());
     } catch (cause) {
+      if (cause instanceof SessaoExpirada) return voltarAoLogin();
       setErro(cause instanceof Error ? cause.message : 'Erro ao atribuir o meio.');
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function terminarSessao() {
+    setOcupado(true);
+    setErro('');
+    try {
+      const response = await fetch('/coordenacao/logout', { method: 'POST' });
+      if (!response.ok) throw new Error('Não foi possível terminar a sessão.');
+      voltarAoLogin();
+    } catch {
+      setErro('Não foi possível terminar a sessão. Tenta novamente.');
     } finally {
       setOcupado(false);
     }
@@ -107,6 +202,7 @@ export default function PainelCoordenacao() {
     <main>
       <h1>Painel de coordenação da IPSS</h1>
       <a href="/">Voltar ao portal do utente</a>
+      <button type="button" disabled={ocupado} onClick={terminarSessao}>Terminar sessão</button>
 
       <p>Pedidos sem opção: <strong data-testid="contador-sem-opcao">{painel?.withoutOptionCount ?? '—'}</strong></p>
       {erro && <p role="alert">{erro}</p>}

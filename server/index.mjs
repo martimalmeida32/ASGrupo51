@@ -2,7 +2,7 @@ import express from 'express';
 import { mkdirSync, rmSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
 import {
@@ -1193,6 +1193,98 @@ app.post(
   }
 );
 app.use(express.json());
+
+const coordinationCookie = 'mobicare_coordenacao';
+const coordinationSessionMs = 30 * 60 * 1000;
+const coordinationSessions = new Map();
+let failedLogins = 0;
+let loginWindowEndsAt = 0;
+
+function coordinationToken(req) {
+  return (req.headers.cookie ?? '').match(
+    /(?:^|;\s*)mobicare_coordenacao=([a-f0-9]{64})(?:;|$)/
+  )?.[1];
+}
+
+function coordinationCookieOptions(req) {
+  return { httpOnly: true, sameSite: 'strict', secure: req.secure, path: '/coordenacao' };
+}
+
+function credentialsMatch(received, expected) {
+  const digest = (value) => createHash('sha256').update(value, 'utf8').digest();
+  return timingSafeEqual(digest(received), digest(expected));
+}
+
+function requireCoordination(req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  const token = coordinationToken(req);
+  if (!token || (coordinationSessions.get(token) ?? 0) <= Date.now()) {
+    if (token) coordinationSessions.delete(token);
+    return res.status(401).json({ error: 'Inicia sessão como técnico da coordenação.' });
+  }
+  return next();
+}
+
+app.post('/coordenacao/login', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const username = process.env.COORDENACAO_USERNAME;
+  const password = process.env.COORDENACAO_PASSWORD;
+
+  if (!username || !password || password.length < 12) {
+    return res.status(503).json({ error: 'O acesso da coordenação ainda não foi configurado.' });
+  }
+
+  const now = Date.now();
+  if (now >= loginWindowEndsAt) {
+    failedLogins = 0;
+    loginWindowEndsAt = now + 60_000;
+  }
+  if (failedLogins >= 5) {
+    return res.status(429).json({ error: 'Demasiadas tentativas. Tenta novamente dentro de um minuto.' });
+  }
+
+  const parsed = z.object({
+    username: z.string().min(1).max(128),
+    password: z.string().min(1).max(256)
+  }).safeParse(req.body);
+
+  if (!parsed.success ||
+      !credentialsMatch(parsed.data.username, username) ||
+      !credentialsMatch(parsed.data.password, password)) {
+    failedLogins++;
+    return res.status(401).json({ error: 'Credenciais inválidas.' });
+  }
+
+  const previous = coordinationToken(req);
+  if (previous) coordinationSessions.delete(previous);
+  for (const [token, expiresAt] of coordinationSessions) {
+    if (expiresAt <= now) coordinationSessions.delete(token);
+  }
+
+  failedLogins = 0;
+  const token = randomBytes(32).toString('hex');
+  coordinationSessions.set(token, now + coordinationSessionMs);
+  res.cookie(coordinationCookie, token, {
+    ...coordinationCookieOptions(req),
+    maxAge: coordinationSessionMs
+  });
+  return res.status(204).end();
+});
+
+app.post('/coordenacao/logout', (req, res) => {
+  const token = coordinationToken(req);
+  if (token) coordinationSessions.delete(token);
+  res.clearCookie(coordinationCookie, coordinationCookieOptions(req));
+  res.set('Cache-Control', 'no-store');
+  return res.status(204).end();
+});
+
+app.use(
+  ['/coordenacao/pedidos', '/coordenacao/fila', '/coordenacao/sessao'],
+  requireCoordination
+);
+
+app.get('/coordenacao/sessao', (_req, res) => res.status(204).end());
 
 app.get('/utentes', (req, res) => {
   const query = String(req.query.q ?? '').trim().toLocaleLowerCase('pt-PT');

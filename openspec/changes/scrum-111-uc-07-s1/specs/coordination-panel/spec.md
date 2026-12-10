@@ -19,3 +19,13 @@ A coordenação SHALL poder atribuir manualmente um meio compatível e disponív
 - **GIVEN** o pedido #PED-112 está em «Sem opção», no concelho de Aveiro, exige cadeira de rodas e existe uma viatura parceira adaptada disponível
 - **WHEN** o técnico filtra por «Aveiro» e «Sem opção» e atribui a viatura ao pedido
 - **THEN** o pedido passa a «Confirmado», o motorista parceiro e a família são notificados e o contador de pedidos «Sem opção» diminui de 1 para 0
+
+### Requirement: UC-07-REQ-03 — Acesso autenticado à coordenação
+
+O servidor SHALL exigir uma sessão de coordenação válida para consultar pedidos, consultar a fila prioritária ou atribuir meios de transporte. Sem sessão válida, SHALL devolver HTTP 401.
+
+#### Scenario: As rotas da coordenação recusam acesso sem sessão
+
+- **GIVEN** o utilizador não tem uma sessão válida da coordenação
+- **WHEN** tenta consultar pedidos, a fila ou os meios disponíveis, ou tenta atribuir um meio
+- **THEN** a API devolve HTTP 401 sem revelar pedidos nem criar uma atribuição

@@ -1,3 +1,4 @@
+import { iniciarSessaoCoordenacao } from './coordenacao-fixture';
 import { expect, test } from '@playwright/test';
 
 test('UC-02-S3 — Atualiza as opções quando o meio escolhido fica ocupado', async ({ page }) => {
@@ -109,6 +110,7 @@ test('TC-UC02-05 — Encaminha para a IPSS quando não há meios disponíveis', 
     trips: []
   });
 
+  await iniciarSessaoCoordenacao(page.request);
   const fila = await page.request.get('/coordenacao/fila/sem-opcao');
   expect(fila.ok()).toBe(true);
   const { requests } = await fila.json();

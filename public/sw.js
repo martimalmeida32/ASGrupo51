@@ -1,4 +1,4 @@
-const CACHE_NAME = 'mobicare-shell-v1';
+const CACHE_NAME = 'mobicare-shell-v2';
 const SHELL_URLS = [
   '/',
   '/manifest.webmanifest',
@@ -78,6 +78,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === '/coordenacao' || url.pathname.startsWith('/coordenacao/')) return;
 
   if (request.mode === 'navigate' || request.destination === 'document') {
     event.respondWith(networkFirstNavigation(request));
