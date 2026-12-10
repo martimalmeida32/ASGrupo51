@@ -115,6 +115,8 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
   const [pedido, setPedido] = useState<PedidoCoord | null>(null);
   const [options, setOptions] = useState<Meio[]>([]);
   const [optionId, setOptionId] = useState('');
+  const [foraDaCascata, setForaDaCascata] = useState(false);
+  const [justificacao, setJustificacao] = useState('');
   const [ocupado, setOcupado] = useState(false);
   const [erro, setErro] = useState('');
   const [mensagem, setMensagem] = useState('');
@@ -140,13 +142,26 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
     (!estado || item.status === estado)
   );
 
+  const viaturaSelecionada = optionId === 'viatura-adaptada';
+  const exigeContingencia = viaturaSelecionada &&
+    options.findIndex((option) => option.id === 'viatura-adaptada') > 0;
+  const podeAtribuir = Boolean(optionId) &&
+    (!exigeContingencia || foraDaCascata) &&
+    (!foraDaCascata || justificacao.trim().length > 0);
+
+  function escolherMeio(id: string) {
+    setOptionId(id);
+    setForaDaCascata(false);
+    setJustificacao('');
+  }
+
   async function abrirPedido(item: PedidoCoord) {
     setOcupado(true);
     setErro('');
     setMensagem('');
     setPedido(item);
     setOptions([]);
-    setOptionId('');
+    escolherMeio('');
     try {
       const response = await fetch(`/coordenacao/pedidos/${encodeURIComponent(item.requestId)}/opcoes`);
       setOptions((await lerResposta<{ options: Meio[] }>(response)).options);
@@ -159,7 +174,7 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
   }
 
   async function atribuir() {
-    if (!pedido || !optionId) return;
+    if (!pedido || !podeAtribuir || ocupado) return;
 
     setOcupado(true);
     setErro('');
@@ -168,8 +183,21 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
       const response = await fetch(`/coordenacao/pedidos/${encodeURIComponent(pedido.requestId)}/atribuicao`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ optionId })
+        body: JSON.stringify({
+          optionId,
+          ...(foraDaCascata ? { foraDaCascata, justificacao: justificacao.trim() } : {})
+        })
       });
+      if (response.status === 409) {
+        const conflito = await response.clone().json().catch(() => null);
+        if (Array.isArray(conflito?.options)) {
+          setOptions(conflito.options);
+          escolherMeio('');
+          setErro(conflito.error ?? 'O meio selecionado ficou indisponível.');
+          return;
+        }
+      }
+
       const confirmed = await lerResposta<PedidoResponse>(response);
       setMensagem(`Pedido ${confirmed.requestId} confirmado.`);
       setPedido(null);
@@ -259,12 +287,41 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
           {!ocupado && !erro && options.length === 0 && <p>Sem meios disponíveis.</p>}
           <label>
             Meio de transporte
-            <select aria-label="Meio de transporte" value={optionId} disabled={ocupado} onChange={(event) => setOptionId(event.target.value)}>
+            <select aria-label="Meio de transporte" value={optionId} disabled={ocupado} onChange={(event) => escolherMeio(event.target.value)}>
               <option value="">Selecionar meio</option>
               {options.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
             </select>
           </label>
-          <button type="button" disabled={!optionId || ocupado} onClick={atribuir}>
+          {viaturaSelecionada && (
+            <fieldset>
+              <legend>Atribuição de contingência</legend>
+              {exigeContingencia && (
+                <p>Há um meio de nível 1 disponível. Justifica a escolha direta da viatura.</p>
+              )}
+              <label>
+                <input
+                  type="checkbox"
+                  checked={foraDaCascata}
+                  disabled={ocupado}
+                  onChange={(event) => setForaDaCascata(event.target.checked)}
+                />
+                Atribuição direta fora de cascata
+              </label>
+              {foraDaCascata && (
+                <label>
+                  Justificação
+                  <textarea
+                    value={justificacao}
+                    maxLength={500}
+                    disabled={ocupado}
+                    onChange={(event) => setJustificacao(event.target.value)}
+                    required
+                  />
+                </label>
+              )}
+            </fieldset>
+          )}
+          <button type="button" disabled={!podeAtribuir || ocupado} onClick={atribuir}>
             Confirmar atribuição
           </button>
         </section>
