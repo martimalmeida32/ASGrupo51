@@ -374,11 +374,11 @@ function obterOpcoesCompativeis(needs, row) {
     ...options.filter(option => option.id !== 'voluntario')
   ];
 }
-function obterOpcoesComVoluntarios(needs, row) {
-  if (row.status === SEM_OPCAO_STATUS) return [];
+function obterOpcoesComVoluntarios(needs, row, permitirEncaminhado = false) {
+  if (row.status === SEM_OPCAO_STATUS && !permitirEncaminhado) return [];
   const options = obterOpcoesCompativeis(needs, row);
 
-  if (row.status !== INITIAL_STATUS || options.length === 0) {
+  if ((row.status !== INITIAL_STATUS && row.status !== SEM_OPCAO_STATUS) || options.length === 0) {
     return options;
   }
 
@@ -1446,7 +1446,7 @@ app.patch('/pedidos/:id/dados', (req, res) => {
   return res.json(buildSeriesResponse(findRequest.get(requestId)));
 });
 
-app.post('/pedidos/:id/selecao', (req, res) => {
+function confirmarTransporte(req, res, manual = false) {
   const parsed = z.object({ optionId: z.string().min(1) }).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
@@ -1464,24 +1464,36 @@ app.post('/pedidos/:id/selecao', (req, res) => {
     }
 
     if (buildTrips(row.request_id).length > 0) {
+      if (manual) {
+        const assignment = db.prepare(`
+          SELECT transport_option_id FROM trips
+          WHERE request_id = ? AND direction = 'OUTBOUND'
+        `).get(row.request_id);
+
+        if (assignment?.transport_option_id !== parsed.data.optionId) {
+          db.exec('ROLLBACK');
+          return res.status(409).json({ error: 'O pedido já tem outro meio atribuído.' });
+        }
+      }
+
       const confirmed = buildSeriesResponse(row);
       db.exec('COMMIT');
       return res.status(200).json(confirmed);
     }
 
-    if (row.status !== INITIAL_STATUS) {
+    if (row.status !== INITIAL_STATUS && !(manual && row.status === SEM_OPCAO_STATUS)) {
       db.exec('ROLLBACK');
       return res.status(409).json({ error: 'O pedido já não está a escolher o meio.' });
     }
 
     const needs = JSON.parse(row.mobility_profile);
-    const options = obterOpcoesComVoluntarios(needs, row);
+    const options = obterOpcoesComVoluntarios(needs, row, manual);
     const option = options.find((item) => item.id === parsed.data.optionId);
 
     if (!option) {
       const compatible = obterOpcoesCompativeis(needs, row)
         .some((item) => item.id === parsed.data.optionId);
-      if (compatible && options.length === 0) {
+      if (!manual && compatible && options.length === 0) {
         const referred = buildSeriesResponse(encaminharSemOpcao(row));
         db.exec('COMMIT');
         return res.status(409).json({
@@ -1528,7 +1540,11 @@ app.post('/pedidos/:id/selecao', (req, res) => {
     );
     insertNotification.run(
       row.request_id,
-      'voluntario@acompanhar.pt',
+      manual && option.id === 'viatura-adaptada'
+        ? 'parceiro@acompanhar.pt'
+        : manual && option.id === 'operador-profissional'
+          ? 'operador@acompanhar.pt'
+          : 'voluntario@acompanhar.pt',
       `Viagem ${outboundId} atribuída a ${option.label} para ${row.destination}.`,
       createdAt
     );
@@ -1538,6 +1554,18 @@ app.post('/pedidos/:id/selecao', (req, res) => {
       `Pedido ${row.request_id} confirmado com ${option.label}; viagens ${outboundId} e ${returnId} criadas.`,
       createdAt
     );
+    if (manual) {
+      const destinatario = row.requester_type === 'familiar-cuidador'
+        ? 'familia@acompanhar.pt'
+        : 'utente@acompanhar.pt';
+
+      insertNotification.run(
+        row.request_id,
+        destinatario,
+        `Pedido ${row.request_id} confirmado pela coordenação com ${option.label}.`,
+        createdAt
+      );
+    }
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -1546,7 +1574,25 @@ app.post('/pedidos/:id/selecao', (req, res) => {
 
   const updated = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(req.params.id);
   return res.status(201).json(buildSeriesResponse(updated));
+}
+
+app.post('/pedidos/:id/selecao', (req, res) => confirmarTransporte(req, res));
+
+app.get('/coordenacao/pedidos/:id/opcoes', (req, res) => {
+  const row = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Pedido não encontrado.' });
+
+  const pendente = row.status === INITIAL_STATUS || row.status === SEM_OPCAO_STATUS;
+  const options = pendente
+    ? obterOpcoesComVoluntarios(JSON.parse(row.mobility_profile), row, true)
+    : [];
+
+  return res.json({ requestId: row.request_id, options });
 });
+
+app.post('/coordenacao/pedidos/:id/atribuicao', (req, res) =>
+  confirmarTransporte(req, res, true)
+);
 
 app.get('/pedidos/:id/opcoes', (req, res) => {
   const findRequest = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?');
@@ -1577,16 +1623,45 @@ app.get('/pedidos/:id/opcoes', (req, res) => {
   });
 });
 
-app.get('/coordenacao/fila/sem-opcao', (_req, res) => {
-  const rows = db.prepare(`
+function listarPedidosSemOpcao() {
+  return db.prepare(`
     SELECT p.*
     FROM trip_requests p
     JOIN notifications n ON n.request_id = p.request_id AND n.message = ?
     WHERE p.status = ?
     ORDER BY n.rowid DESC
   `).all(SEM_OPCAO_MESSAGE, SEM_OPCAO_STATUS);
+}
 
-  return res.json({ requests: rows.map(rowToPedido) });
+app.get('/coordenacao/fila/sem-opcao', (_req, res) => {
+  return res.json({ requests: listarPedidosSemOpcao().map(rowToPedido) });
+});
+
+const concelhoPorDestino = new Map([
+  ['hospital-infante-d-pedro', 'Aveiro'],
+  ['centro-saude-ilhavo', 'Ílhavo'],
+  ['hospital-sao-joao', 'Porto']
+]);
+
+app.get('/coordenacao/pedidos', (_req, res) => {
+  const prioritarios = listarPedidosSemOpcao();
+  const restantes = db.prepare(`
+    SELECT *
+    FROM trip_requests
+    WHERE status <> ?
+    ORDER BY status, consultation_at, request_id
+  `).all(SEM_OPCAO_STATUS);
+
+  const requests = [...prioritarios, ...restantes].map((row) => ({
+    requestId: row.request_id,
+    destination: row.destination,
+    municipality: concelhoPorDestino.get(row.destination_id) ?? null,
+    status: statusLabel(row.status),
+    consultationAt: row.consultation_at,
+    mobilityProfile: mobilityProfileLabel(JSON.parse(row.mobility_profile))
+  }));
+
+  return res.json({ requests, withoutOptionCount: prioritarios.length });
 });
 
 app.get('/pedidos/:id', (req, res) => {
