@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { atualizarDadosPedido, criarPedido, obterOpcoes, selecionarTransporte } from './api';
+import { ConflitoDeAlocacao, atualizarDadosPedido, criarPedido, obterOpcoes, selecionarTransporte } from './api';
 import { enqueuePedido, listarPedidosPendentes, removerPedidoPendente } from './offline';
 import type { PedidoPendente } from './offline';
 import TechnicianConsole from './TechnicianConsole';
@@ -106,8 +106,8 @@ export default function App() {
       setSyncMessage('A sincronizar pedidos guardados…');
       for (const item of items) {
         const created = await criarPedido(item.input);
-        const options = await obterOpcoes(created.requestId);
-        setResult({ ...created, options });
+        const disponibilidade = await obterOpcoes(created.requestId);
+        setResult({ ...created, ...disponibilidade });
         setSelectedOptionId('');
         setSelectionError('');
         await removerPedidoPendente(item.id);
@@ -212,8 +212,8 @@ export default function App() {
     setLoading(true);
     try {
       const created = await criarPedido(input);
-      const options = await obterOpcoes(created.requestId);
-      setResult({ ...created, options });
+      const disponibilidade = await obterOpcoes(created.requestId);
+      setResult({ ...created, ...disponibilidade });
       setSyncMessage('');
     } catch (cause) {
       if (!navigator.onLine || cause instanceof TypeError) {
@@ -277,6 +277,14 @@ export default function App() {
         options: updated.options.length > 0 ? updated.options : result.options
       });
     } catch (cause) {
+      if (cause instanceof ConflitoDeAlocacao) {
+        setResult((current) =>
+          current?.requestId === result.requestId
+            ? (cause.pedido ?? { ...current, options: cause.options })
+            : current
+        );
+        setSelectedOptionId('');
+      }
       setSelectionError(cause instanceof Error ? cause.message : 'Não foi possível confirmar a marcação.');
     } finally {
       setSelectionLoading(false);
@@ -524,6 +532,11 @@ export default function App() {
                 <dt>Perfil de mobilidade</dt>
                 <dd data-testid="mobility-profile">{result.mobilityProfile}</dd>
               </dl>
+              {result.status === 'Sem opção' ? (
+                <p role="status" data-testid="ipss-referral">
+                  Sem opção automática disponível — encaminhado para a coordenação da IPSS
+                </p>
+              ) : null}
               <p className="success" data-testid="notification-status">
                 Coordenação da IPSS notificada — {result.notification?.recipient ?? 'coordenacao@acompanhar.pt'}
               </p>

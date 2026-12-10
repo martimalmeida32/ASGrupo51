@@ -10,7 +10,7 @@ test('TC-UC04-01 — Pedido automático do regresso 25 minutos antes do fim prev
       requesterType: 'familiar-cuidador',
       userId: 'MC-0142',
       destinationId: 'hospital-infante-d-pedro',
-      consultationAt: '2026-11-24T10:30',
+      consultationAt: '2026-12-01T10:30',
       mobilityNeeds: ['bengala']
     }
   });
@@ -23,7 +23,7 @@ test('TC-UC04-01 — Pedido automático do regresso 25 minutos antes do fim prev
   expect(selected.ok()).toBeTruthy();
   const confirmed = (await selected.json()) as PedidoResponse;
   expect(confirmed.status).toBe('Confirmado');
-  expect(confirmed.plannedEnd).toBe('2026-11-24T11:15:00.000Z');
+  expect(confirmed.plannedEnd).toBe('2026-12-01T11:15:00.000Z');
   expect(confirmed.trips).toHaveLength(2);
 
   const outbound = confirmed.trips.find((trip) => trip.direction === 'OUTBOUND');
@@ -38,7 +38,7 @@ test('TC-UC04-01 — Pedido automático do regresso 25 minutos antes do fim prev
   expect(completed.ok()).toBeTruthy();
 
   const before = await api.post('/test/clock', {
-    data: { now: '2026-11-24T10:49:00Z' }
+    data: { now: '2026-12-01T10:49:00Z' }
   });
   expect(before.ok()).toBeTruthy();
   await new Promise((resolve) => setTimeout(resolve, 1200));
@@ -49,7 +49,7 @@ test('TC-UC04-01 — Pedido automático do regresso 25 minutos antes do fim prev
 
   const startedAt = Date.now();
   const trigger = await api.post('/test/clock', {
-    data: { now: '2026-11-24T10:50:00Z' }
+    data: { now: '2026-12-01T10:50:00Z' }
   });
   expect(trigger.ok()).toBeTruthy();
   await expect
@@ -65,8 +65,8 @@ test('TC-UC04-01 — Pedido automático do regresso 25 minutos antes do fim prev
   expect(pedido.status).toBe('Confirmado');
   expect(pedido.trips.find((trip) => trip.direction === 'OUTBOUND')!.status).toBe('CONCLUIDA');
   expect(returnTrip.status).toBe('EM_ROTA');
-  expect(returnTrip.pickupAt).toBe('2026-11-24T11:15:00.000Z');
-  expect(returnTrip.triggeredAt).toBe('2026-11-24T10:50:00.000Z');
+  expect(returnTrip.pickupAt).toBe('2026-12-01T11:15:00.000Z');
+  expect(returnTrip.triggeredAt).toBe('2026-12-01T10:50:00.000Z');
 
   const recipients = pedido.notifications.map((item) => item.recipient);
   expect(recipients).toContain('voluntario@acompanhar.pt');
