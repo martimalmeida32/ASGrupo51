@@ -1218,10 +1218,12 @@ function credentialsMatch(received, expected) {
 function requireCoordination(req, res, next) {
   res.set('Cache-Control', 'no-store');
   const token = coordinationToken(req);
-  if (!token || (coordinationSessions.get(token) ?? 0) <= Date.now()) {
+  const session = token ? coordinationSessions.get(token) : undefined;
+  if (!session || session.expiresAt <= Date.now()) {
     if (token) coordinationSessions.delete(token);
     return res.status(401).json({ error: 'Inicia sessão como técnico da coordenação.' });
   }
+  req.coordinationSession = session;
   return next();
 }
 
@@ -1257,13 +1259,13 @@ app.post('/coordenacao/login', (req, res) => {
 
   const previous = coordinationToken(req);
   if (previous) coordinationSessions.delete(previous);
-  for (const [token, expiresAt] of coordinationSessions) {
+  for (const [token, { expiresAt }] of coordinationSessions) {
     if (expiresAt <= now) coordinationSessions.delete(token);
   }
 
   failedLogins = 0;
   const token = randomBytes(32).toString('hex');
-  coordinationSessions.set(token, now + coordinationSessionMs);
+  coordinationSessions.set(token, { username, expiresAt: now + coordinationSessionMs });
   res.cookie(coordinationCookie, token, {
     ...coordinationCookieOptions(req),
     maxAge: coordinationSessionMs
@@ -1539,12 +1541,28 @@ app.patch('/pedidos/:id/dados', (req, res) => {
 });
 
 function confirmarTransporte(req, res, manual = false) {
-  const parsed = z.object({ optionId: z.string().min(1) }).safeParse(req.body);
+  const parsed = z.object({
+    optionId: z.string().min(1),
+    foraDaCascata: z.boolean().optional(),
+    justificacao: z.string().trim().max(500).optional()
+  }).safeParse(req.body);
   if (!parsed.success) {
     return res.status(400).json({
       error: 'Seleção de transporte inválida.',
       details: parsed.error.issues.map((issue) => issue.message)
     });
+  }
+
+  const { foraDaCascata, justificacao } = parsed.data;
+
+  if (foraDaCascata && (!manual || parsed.data.optionId !== 'viatura-adaptada')) {
+    return res.status(400).json({
+      error: 'A atribuição direta está reservada à viatura adaptada no painel da coordenação.'
+    });
+  }
+
+  if (foraDaCascata && !justificacao) {
+    return res.status(400).json({ error: 'Indica a justificação da atribuição fora de cascata.' });
   }
 
   db.exec('BEGIN IMMEDIATE');
@@ -1602,8 +1620,25 @@ function confirmarTransporte(req, res, manual = false) {
       }
 
       return res.status(409).json({
-        error: 'O meio selecionado ficou indisponível. Escolha outra opção.',
+        error: manual && parsed.data.optionId === 'viatura-adaptada'
+          ? 'Viatura indisponível: já alocada a outro pedido'
+          : 'O meio selecionado ficou indisponível. Escolha outra opção.',
         options
+      });
+    }
+
+    const parceiro = options.findIndex((item) => item.id === 'viatura-adaptada');
+    if (manual && option.id === 'viatura-adaptada' && parceiro > 0 && !foraDaCascata) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({
+        error: 'Há um meio de nível 1 disponível. Justifica a atribuição direta fora de cascata.'
+      });
+    }
+
+    if (manual && option.id === 'operador-profissional' && options[0].id !== option.id) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({
+        error: 'Ainda há um meio de nível superior disponível na cascata.'
       });
     }
 
@@ -1655,6 +1690,20 @@ function confirmarTransporte(req, res, manual = false) {
         row.request_id,
         destinatario,
         `Pedido ${row.request_id} confirmado pela coordenação com ${option.label}.`,
+        createdAt
+      );
+    }
+    if (foraDaCascata) {
+      db.prepare(`
+        INSERT INTO audit_log (
+          request_id, card_id, actor, action, justification, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?)
+      `).run(
+        row.request_id,
+        row.user_id,
+        req.coordinationSession.username,
+        'ATRIBUICAO_FORA_DA_CASCATA',
+        justificacao,
         createdAt
       );
     }
