@@ -1,16 +1,8 @@
 ## MODIFIED Requirements
 
-
-
 ### Requirement: UC-02-REQ-01 — Filtragem por Compatibilidade e Ordenação em Cascata
 
-The system SHALL filter available transport means by user mobility requirements (BR-02), sort compatible options strictly by priority cascade (Voluntário, Viatura Adaptada, Operador Profissional, BR-04) within 3 seconds (RNF-03), and display costs.
-
-
-
-For users requiring a stretcher or special care, the system SHALL present only accredited professional operators with suitable equipment and a trained support team (BR-03). For requests flagged as potentially eligible for public transport support, the system SHALL display a prominent subsidiarity notice before allocation (BR-10). After the user corrects the request details, the system SHALL recalculate the options and return to the transport selection screen.
-
-
+The system SHALL filter available transport by mobility (BR-02), show costs, and list options within 3 s (RNF-03) in order: volunteer, adapted vehicle, professional operator (BR-04). For stretcher or special care, it SHALL list only accredited professional operators with suitable equipment and trained staff (BR-03). For flagged requests, it SHALL show a prominent public-support notice before allocation (BR-10). After edits, it SHALL recalculate and reopen transport selection.
 
 #### Scenario: TC-UC02-01 — Filtragem por compatibilidade e ordenação em cascata
 
