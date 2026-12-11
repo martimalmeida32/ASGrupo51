@@ -85,6 +85,9 @@ export interface NotificationInfo {
 
 export interface PedidoResponse {
   requestId: string;
+  requesterType: RequesterType;
+  destinationId: string;
+  mobilityNeeds: string[];
   status: string;
   mobilityProfile: string;
   destination: string;

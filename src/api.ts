@@ -52,7 +52,16 @@ export async function registrarPedidoTelefonico(
   });
   return (await readJson(response)) as PedidoResponse;
 }
-
+export async function obterPedido(
+  requestId: string,
+  signal: AbortSignal
+): Promise<PedidoResponse> {
+  const response = await fetch(`/pedidos/${encodeURIComponent(requestId)}`, {
+    cache: 'no-store',
+    signal
+  });
+  return (await readJson(response)) as PedidoResponse;
+}
 export async function obterOpcoes(requestId: string): Promise<{
   options: import('./types').PedidoResponse['options'];
   status: import('./types').PedidoResponse['status'];

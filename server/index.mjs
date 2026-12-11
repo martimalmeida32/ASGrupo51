@@ -426,6 +426,9 @@ function rowToPedido(row) {
 
   return {
     requestId: row.request_id,
+    requesterType: row.requester_type,
+    destinationId: row.destination_id,
+    mobilityNeeds: needs,
     status: statusLabel(row.status),
     mobilityProfile: mobilityProfileLabel(needs),
     destination: row.destination,
@@ -1251,8 +1254,8 @@ app.post('/coordenacao/login', (req, res) => {
   }).safeParse(req.body);
 
   if (!parsed.success ||
-      !credentialsMatch(parsed.data.username, username) ||
-      !credentialsMatch(parsed.data.password, password)) {
+    !credentialsMatch(parsed.data.username, username) ||
+    !credentialsMatch(parsed.data.password, password)) {
     failedLogins++;
     return res.status(401).json({ error: 'Credenciais inválidas.' });
   }
@@ -1806,9 +1809,10 @@ app.get('/coordenacao/pedidos', (_req, res) => {
 });
 
 app.get('/pedidos/:id', (req, res) => {
-  const pedido = findPedido(req.params.id);
-  if (!pedido) return res.status(404).json({ error: 'Pedido não encontrado.' });
-  return res.json(pedido);
+  const row = db.prepare('SELECT * FROM trip_requests WHERE request_id = ?')
+    .get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Pedido não encontrado.' });
+  return res.json(buildSeriesResponse(row));
 });
 
 app.post('/viagens/:id/concluir', (req, res) => {
