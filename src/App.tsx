@@ -1,7 +1,7 @@
 import PainelCoordenacao from './PainelCoordenacao';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
-import { ConflitoDeAlocacao, atualizarDadosPedido, criarPedido, obterOpcoes, selecionarTransporte } from './api';
+import { ConflitoDeAlocacao, atualizarDadosPedido, criarPedido, obterOpcoes, obterPedido, selecionarTransporte } from './api';
 import { enqueuePedido, listarPedidosPendentes, removerPedidoPendente } from './offline';
 import type { PedidoPendente } from './offline';
 import TechnicianConsole from './TechnicianConsole';
@@ -60,6 +60,69 @@ function PortalUtente() {
   const [result, setResult] = useState<PedidoResponse | null>(null);
   const [installPrompt, setInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const syncing = useRef(false);
+  const pedidoId = result?.requestId;
+  const pedidoEstado = result?.status;
+
+  useEffect(() => {
+    if (!pedidoId) return;
+
+    const url = new URL(window.location.href);
+    url.searchParams.set('pedido', pedidoId);
+    window.history.replaceState(window.history.state, '', url);
+  }, [pedidoId]);
+
+  useEffect(() => {
+    const referencia = pedidoId ??
+      new URLSearchParams(window.location.search).get('pedido');
+
+    if (!referencia || channel !== 'utente' || !online || loading ||
+      selectionLoading || pedidoEstado === 'Confirmado') {
+      return;
+    }
+
+    const controller = new AbortController();
+    let emCurso = false;
+
+    async function consultar() {
+      if (!referencia || emCurso || controller.signal.aborted) return;
+      emCurso = true;
+
+      try {
+        const pedido = await obterPedido(referencia, controller.signal);
+        if (controller.signal.aborted) return;
+
+        if (!pedidoId) {
+          setRequesterType(pedido.requesterType);
+          setDestinationId(pedido.destinationId);
+          setCustomDestination(pedido.customDestination ? pedido.destination : null);
+          setConsultationAt(pedido.consultationAt.slice(0, 16));
+          setMobilityNeeds(pedido.mobilityNeeds);
+          setPublicSupportRequest(pedido.publicSupportEligible);
+          setError('');
+          setResult(pedido);
+        } else if (pedido.status === 'Confirmado') {
+          setResult(pedido);
+        }
+      } catch {
+        if (!pedidoId && !controller.signal.aborted) {
+          setError('Não foi possível consultar o pedido. A tentar novamente…');
+        }
+      } finally {
+        emCurso = false;
+      }
+    }
+
+    void consultar();
+    const timer = window.setInterval(() => void consultar(), 5000);
+    const aoVoltar = () => void consultar();
+    window.addEventListener('focus', aoVoltar);
+
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+      window.removeEventListener('focus', aoVoltar);
+    };
+  }, [pedidoId, pedidoEstado, channel, online, loading, selectionLoading]);
 
   const filteredDestinations = DESTINATIONS.filter((destination) =>
     destination.name.toLocaleLowerCase('pt-PT').includes(search.toLocaleLowerCase('pt-PT'))
@@ -536,6 +599,15 @@ function PortalUtente() {
                 <dd data-testid="request-id">#{result.requestId}</dd>
                 <dt>Estado</dt>
                 <dd data-testid="request-status">{result.status}</dd>
+                {result.selection ? (
+                  <>
+                    <dt>Transporte atribuído</dt>
+                    <dd>
+                      {result.options.find((option) => option.id === result.selection?.optionId)?.label
+                        ?? result.selection.optionId}
+                    </dd>
+                  </>
+                ) : null}
                 <dt>Perfil de mobilidade</dt>
                 <dd data-testid="mobility-profile">{result.mobilityProfile}</dd>
               </dl>
