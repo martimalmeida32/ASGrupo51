@@ -1,4 +1,5 @@
 import PainelCoordenacao from './PainelCoordenacao';
+import PartnerPortal from './PartnerPortal';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { ConflitoDeAlocacao, atualizarDadosPedido, criarPedido, obterOpcoes, obterPedido, selecionarTransporte } from './api';
@@ -28,9 +29,9 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export default function App() {
-  return window.location.pathname === '/coordenacao'
-    ? <PainelCoordenacao />
-    : <PortalUtente />;
+  if (window.location.pathname === '/coordenacao') return <PainelCoordenacao />;
+  if (window.location.pathname === '/parceiro') return <PartnerPortal />;
+  return <PortalUtente />;
 }
 
 function PortalUtente() {

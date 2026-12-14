@@ -142,7 +142,7 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
     (!estado || item.status === estado)
   );
 
-  const viaturaSelecionada = optionId === 'viatura-adaptada';
+  const viaturaSelecionada = optionId === 'viatura-adaptada' || optionId.startsWith('viatura-adaptada:');
   const exigeContingencia = viaturaSelecionada &&
     options.findIndex((option) => option.id === 'viatura-adaptada') > 0;
   const podeAtribuir = Boolean(optionId) &&

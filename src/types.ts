@@ -75,6 +75,8 @@ export interface TripInfo {
   pickupAt: string | null;
   triggeredAt: string | null;
   createdAt: string;
+  partnerVehicleId?: string | null;
+  partnerVehicleRegistration?: string | null;
 }
 
 export interface NotificationInfo {

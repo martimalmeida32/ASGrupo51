@@ -23,6 +23,9 @@ export default defineConfig({
     env: {
       COORDENACAO_USERNAME: credenciaisCoordenacao.username,
       COORDENACAO_PASSWORD: credenciaisCoordenacao.password,
+      PARCEIRO_USERNAME: 'gestor-parceiro-teste',
+      PARCEIRO_PASSWORD: 'somente-playwright-uc11',
+      PARCEIRO_ID: 'santa-casa-aveiro',
       PORT: '3001',
       MOBICARE_DB: join(process.cwd(), 'data', 'test.db'),
       MOBICARE_RESET_DB: '1',

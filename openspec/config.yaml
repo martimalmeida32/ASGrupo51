@@ -1,4 +1,4 @@
-﻿schema: spec-driven
+schema: spec-driven
 
 context: |
   Projeto MobiCare, da Associação Acompanhar (IPSS). A plataforma gere pedidos
@@ -6,11 +6,12 @@ context: |
   A interface e a documentação do projeto usam português de Portugal.
 
   A SRS é a fonte dos requisitos, regras de negócio e casos de teste.
-  Versão disponível no repositório: assets/E4-SRS/E4a_SRS_MobiCare.pdf.
+  Versão de referência para os requisitos UC-11: assets/E4-SRS/E4b_SRS_MobiCare.pdf.
 
   Atores principais: utente, familiar ou cuidador, técnico da IPSS,
-  coordenador e voluntário. Entidades principais: Utente, Perfil de
-  Mobilidade, Pedido, Voluntário, Viagem de Ida, Viagem de Regresso e Banco de Tempo.
+  coordenador, voluntário e gestor de parceiro. Entidades principais: Utente,
+  Perfil de Mobilidade, Pedido, Voluntário, Viatura de Parceiro, Janela de
+  Disponibilidade, Bloqueio de Viatura, Viagem de Ida, Viagem de Regresso e Banco de Tempo.
 
   A aplicação web é responsiva e privilegia a utilização em telemóvel.
   Em caso de perda de rede, os pedidos e eventos de check-in ficam guardados
@@ -18,7 +19,8 @@ context: |
   O cartão físico MobiCare permite a identificação do utente por QR ou NFC.
 
   O primeiro incremento abrange UC-01-S1, UC-01-S2, UC-01-S3, UC-02-S1,
-  UC-04-S1, UC-06-S1, UC-06-S2 e UC-06-S3. O check-in do UC-03-S1
+  UC-04-S1, UC-06-S1, UC-06-S2 e UC-06-S3. As alterações posteriores UC-11-S1
+  e UC-11-S2 cobrem o catálogo de viaturas, disponibilidade, bloqueios e avarias. O check-in do UC-03-S1
   pertence ao terceiro épico.
 
   Arquitetura: docs/design/E5-Desenho.md. A aplicação do utente e a consola
