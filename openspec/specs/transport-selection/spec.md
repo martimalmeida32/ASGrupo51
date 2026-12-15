@@ -7,13 +7,16 @@ Permitir a seleção de quem transporta o utente com base no perfil funcional e 
 
 ### Requirement: UC-02-REQ-01 — Filtragem por Compatibilidade e Ordenação em Cascata
 
-The system SHALL filter available transport means by user mobility requirements (BR-02), sort compatible options strictly by priority cascade (Voluntário, Viatura Adaptada, Operador Profissional, BR-04) within 3 seconds (RNF-03), and display costs. For partner vehicles, the system SHALL also verify the registered equipment, wheelchair capacity, service area and complete service time window before listing the vehicle. For stretcher or special care, it SHALL list only accredited professional operators with suitable equipment and trained staff (BR-03). For flagged requests, it SHALL show a prominent public-support notice before allocation (BR-10). After edits, it SHALL recalculate and reopen transport selection.
+The system SHALL filter available transport means by user mobility requirements (BR-02), return compatible options in strict BR-04 priority order, display costs, and present the selection within 3 seconds (RNF-03).
 
 #### Scenario: TC-UC02-01 — Filtragem por compatibilidade e ordenação em cascata
 
 - **GIVEN** existe o pedido #PED-104 («A escolher o meio») para 24/11/2026 às 10:30 com perfil «Bengala», existindo disponíveis 1 voluntário particular compatível, 1 viatura adaptada de parceiro e 1 operador profissional
 - **WHEN** o utente acede ao ecrã «Quem o pode levar» para o pedido #PED-104
 - **THEN** em menos de 3 segundos (RNF-03), o sistema apresenta as opções ordenadas rigorosamente pela cascata da regra BR-04: 1.º Voluntário (recomendado, custo 0,00 €), 2.º Viatura Adaptada de Parceiro e 3.º Operador Profissional
+- **GIVEN** existe um pedido com requisitos de equipamento, capacidade, zona e janela horária, e uma viatura de parceiro registada
+- **WHEN** o sistema filtra as opções de transporte para o pedido
+- **THEN** a viatura só é apresentada quando o equipamento registado, a capacidade para cadeiras de rodas, a zona de serviço e toda a janela horária são compatíveis
 
 #### Scenario: TC-UC02-02 — Exclusividade de operador profissional para maca ou cuidados especiais
 

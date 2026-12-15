@@ -2,6 +2,12 @@ import { expect, test } from '@playwright/test';
 import { credenciaisParceiro } from './parceiro-fixture';
 
 test('TC-UC11-01 — Registo de viatura adaptada compatível e janela horária de disponibilidade', async ({ page, request }) => {
+  // Each test controls its own clock because earlier Playwright tests may change the shared API clock.
+  const clock = await request.post('/test/clock', {
+    data: { now: '2026-11-20T16:00:00Z' }
+  });
+  expect(clock.ok()).toBeTruthy();
+
   await page.goto('/parceiro');
   await page.getByLabel('Utilizador', { exact: true }).fill(credenciaisParceiro.username);
   await page.getByLabel('Palavra-passe', { exact: true }).fill(credenciaisParceiro.password);
