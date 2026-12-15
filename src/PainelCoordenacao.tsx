@@ -1,3 +1,4 @@
+import ReafetacoesCoordenacao from './ReafetacoesCoordenacao';
 import { useCallback, useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { PedidoResponse } from './types';
@@ -239,6 +240,8 @@ function PainelAutenticado({ voltarAoLogin }: { voltarAoLogin: () => void }) {
       {erro && <p role="alert">{erro}</p>}
       {mensagem && <p role="status">{mensagem}</p>}
       {!painel && !erro && <p>A carregar pedidos…</p>}
+
+      <ReafetacoesCoordenacao />
 
       <fieldset>
         <legend>Filtrar pedidos</legend>
