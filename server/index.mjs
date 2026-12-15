@@ -39,6 +39,7 @@ mkdirSync(dirname(databaseFile), { recursive: true });
 const db = new DatabaseSync(databaseFile);
 db.exec(`
   PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
   CREATE TABLE IF NOT EXISTS trip_requests (
     request_id TEXT PRIMARY KEY,
     submission_id TEXT NOT NULL UNIQUE,
