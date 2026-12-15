@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { credenciaisParceiro } from './parceiro-fixture';
+import { iniciarSessaoCoordenacao } from './coordenacao-fixture';
 
 test('TC-UC11-01 — Registo de viatura adaptada compatível e janela horária de disponibilidade', async ({ page, request }) => {
   // Each test controls its own clock because earlier Playwright tests may change the shared API clock.
@@ -53,4 +54,58 @@ test('TC-UC11-01 — Registo de viatura adaptada compatível e janela horária d
   expect(options.some((option: { id: string; label: string }) =>
     option.id.startsWith('viatura-adaptada:') && option.label.includes('12-AB-34')
   )).toBe(true);
+
+  // Uma viatura concreta exige justificação e pode ficar ocupada enquanto o painel está aberto.
+  const meio = options.find((option: { id: string; label: string }) =>
+    option.id.startsWith('viatura-adaptada:') && option.label.includes('12-AB-34')
+  );
+  expect(meio).toBeDefined();
+
+  async function criarPedidoDeContingencia() {
+    const response = await request.post('/pedidos', {
+      data: {
+        requesterType: 'familiar-cuidador',
+        userId: 'MC-0142',
+        destinationId: 'hospital-infante-d-pedro',
+        consultationAt: '2026-11-26T10:30',
+        mobilityNeeds: ['bengala']
+      }
+    });
+    expect(response.status()).toBe(201);
+    return (await response.json()).requestId;
+  }
+
+  const primeiro = await criarPedidoDeContingencia();
+  const segundo = await criarPedidoDeContingencia();
+  await iniciarSessaoCoordenacao(page.request);
+  await page.goto('/coordenacao');
+  await page.getByTestId(`pedido-coordenacao-${segundo}`)
+    .getByRole('button', { name: 'Ver meios disponíveis' }).click();
+
+  const meios = page.getByLabel('Meio de transporte');
+  const confirmar = page.getByRole('button', { name: 'Confirmar atribuição' });
+  await meios.selectOption(meio.id);
+  await expect(confirmar).toBeDisabled();
+  await page.getByRole('checkbox', { name: 'Atribuição direta fora de cascata' }).check();
+  await expect(confirmar).toBeDisabled();
+  await page.getByLabel('Justificação', { exact: true }).fill('Teste de contingência.');
+  await expect(confirmar).toBeEnabled();
+
+  const reserva = await page.request.post(`/coordenacao/pedidos/${primeiro}/atribuicao`, {
+    data: { optionId: meio.id, foraDaCascata: true, justificacao: 'Primeiro pedido.' }
+  });
+  expect(reserva.status()).toBe(201);
+
+  const conflito = page.waitForResponse((response) =>
+    response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === `/coordenacao/pedidos/${segundo}/atribuicao`
+  );
+  await confirmar.click();
+  expect((await conflito).status()).toBe(409);
+  await expect(page.getByRole('alert')).toHaveText('Viatura indisponível: já alocada a outro pedido');
+  await expect(meios.locator(`option[value="${meio.id}"]`)).toHaveCount(0);
+
+  await meios.selectOption('voluntario');
+  await confirmar.click();
+  await expect(page.getByRole('status')).toHaveText(`Pedido ${segundo} confirmado.`);
 });

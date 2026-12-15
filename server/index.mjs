@@ -375,7 +375,7 @@ function minutosHora(value) {
   return hours * 60 + minutes;
 }
 
-function listarViaturasParceiroCompativeis(needs, row) {
+function listarViaturasParceiroCompativeis(needs, row, { ignorarOcupacao = false } = {}) {
   const window = janelaDoPedido(row);
   if (!window) return [];
   const zone = normalizarTexto(zonaDoPedido(row));
@@ -397,6 +397,8 @@ function listarViaturasParceiroCompativeis(needs, row) {
     if (!availability ||
         window.startMinutes < minutosHora(availability.start_time) ||
         window.endMinutes > minutosHora(availability.end_time)) return false;
+    if (ignorarOcupacao) return true;
+
     const occupied = db.prepare(`
       SELECT 1
       FROM trips t JOIN trip_requests r ON r.request_id = t.request_id
@@ -410,13 +412,13 @@ function listarViaturasParceiroCompativeis(needs, row) {
   });
 }
 
-function obterOpcoesCompativeis(needs, row) {
+function obterOpcoesCompativeis(needs, row, filtrosParceiro) {
   const options = getCompatibleOptions(needs);
   const partnerIndex = options.findIndex((option) => option.id === 'viatura-adaptada');
   if (partnerIndex >= 0) {
     const fleetCount = db.prepare('SELECT COUNT(*) AS total FROM partner_vehicles').get().total;
     if (fleetCount > 0) {
-      const vehicles = listarViaturasParceiroCompativeis(needs, row).map((vehicle) => ({
+      const vehicles = listarViaturasParceiroCompativeis(needs, row, filtrosParceiro).map((vehicle) => ({
         id: `viatura-adaptada:${vehicle.vehicle_id}`,
         label: `Viatura Adaptada — ${vehicle.registration} (${vehicle.partner_name})`,
         cost: 'A confirmar',
@@ -1963,7 +1965,7 @@ function confirmarTransporte(req, res, manual = false) {
     const option = options.find((item) => item.id === parsed.data.optionId);
 
     if (!option) {
-      const compatible = obterOpcoesCompativeis(needs, row)
+      const compatible = obterOpcoesCompativeis(needs, row, { ignorarOcupacao: true })
         .some((item) => item.id === parsed.data.optionId);
       if (!manual && compatible && options.length === 0) {
         const referred = buildSeriesResponse(encaminharSemOpcao(row));

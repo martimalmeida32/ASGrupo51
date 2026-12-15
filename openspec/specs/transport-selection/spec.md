@@ -7,16 +7,13 @@ Permitir a seleção de quem transporta o utente com base no perfil funcional e 
 
 ### Requirement: UC-02-REQ-01 — Filtragem por Compatibilidade e Ordenação em Cascata
 
-The system SHALL filter available transport means by user mobility requirements (BR-02), return compatible options in strict BR-04 priority order, display costs, and present the selection within 3 seconds (RNF-03).
+The system SHALL filter by mobility (BR-02), show costs, and list options in BR-04 order within 3 s (RNF-03). Partner vehicles SHALL meet equipment, wheelchair capacity, area, and full time-window rules. Stretcher or special care SHALL require accredited operators with suitable equipment and trained staff (BR-03). Flagged requests SHALL show a prominent support notice before allocation (BR-10). Edits SHALL recalculate and reopen selection.
 
 #### Scenario: TC-UC02-01 — Filtragem por compatibilidade e ordenação em cascata
 
 - **GIVEN** existe o pedido #PED-104 («A escolher o meio») para 24/11/2026 às 10:30 com perfil «Bengala», existindo disponíveis 1 voluntário particular compatível, 1 viatura adaptada de parceiro e 1 operador profissional
 - **WHEN** o utente acede ao ecrã «Quem o pode levar» para o pedido #PED-104
 - **THEN** em menos de 3 segundos (RNF-03), o sistema apresenta as opções ordenadas rigorosamente pela cascata da regra BR-04: 1.º Voluntário (recomendado, custo 0,00 €), 2.º Viatura Adaptada de Parceiro e 3.º Operador Profissional
-- **GIVEN** existe um pedido com requisitos de equipamento, capacidade, zona e janela horária, e uma viatura de parceiro registada
-- **WHEN** o sistema filtra as opções de transporte para o pedido
-- **THEN** a viatura só é apresentada quando o equipamento registado, a capacidade para cadeiras de rodas, a zona de serviço e toda a janela horária são compatíveis
 
 #### Scenario: TC-UC02-02 — Exclusividade de operador profissional para maca ou cuidados especiais
 
@@ -35,6 +32,12 @@ The system SHALL filter available transport means by user mobility requirements 
 - **GIVEN** o utente está a escolher o transporte para um pedido com perfil «Bengala»
 - **WHEN** volta aos dados do pedido, altera a necessidade de mobilidade para «Maca» e regressa à seleção
 - **THEN** o sistema recalcula as opções e apresenta apenas os operadores profissionais elegíveis
+
+#### Scenario: Compatibilidade da viatura parceira com o pedido
+
+- **GIVEN** existe um pedido com requisitos de equipamento, capacidade, zona e janela horária, e uma viatura de parceiro registada
+- **WHEN** o sistema filtra as opções de transporte para o pedido
+- **THEN** a viatura só é apresentada quando o equipamento, a capacidade, a zona e toda a janela horária são compatíveis
 
 ### Requirement: UC-02-REQ-02 — Criação Independente de Viagens de Ida e Regresso
 

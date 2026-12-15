@@ -8,7 +8,7 @@ Permitir a seleção de meios de transporte compatíveis em cascata e persistir 
 
 ### Requirement: UC-02-REQ-01 — Filtragem por Compatibilidade e Ordenação em Cascata
 
-The system SHALL filter available transport means by user mobility requirements (BR-02), sort compatible options strictly by priority cascade (Voluntário, Viatura Adaptada, Operador Profissional, BR-04) within 3 seconds (RNF-03), and display costs. For partner vehicles, the system SHALL also verify the registered equipment, wheelchair capacity, service area and complete service time window before listing the vehicle. For stretcher or special care, it SHALL list only accredited professional operators with suitable equipment and trained staff (BR-03). For flagged requests, it SHALL show a prominent public-support notice before allocation (BR-10). After edits, it SHALL recalculate and reopen transport selection.
+The system SHALL filter by mobility (BR-02), show costs, and list options in BR-04 order within 3 s (RNF-03). Partner vehicles SHALL meet equipment, wheelchair capacity, area, and full time-window rules. Stretcher or special care SHALL require accredited operators with suitable equipment and trained staff (BR-03). Flagged requests SHALL show a prominent support notice before allocation (BR-10). Edits SHALL recalculate and reopen selection.
 
 #### Scenario: TC-UC02-01 — Filtragem por compatibilidade e ordenação em cascata
 
@@ -33,6 +33,12 @@ The system SHALL filter available transport means by user mobility requirements 
 - **GIVEN** o utente está a escolher o transporte para um pedido com perfil «Bengala»
 - **WHEN** volta aos dados do pedido, altera a necessidade de mobilidade para «Maca» e regressa à seleção
 - **THEN** o sistema recalcula as opções e apresenta apenas os operadores profissionais elegíveis
+
+#### Scenario: Compatibilidade da viatura parceira com o pedido
+
+- **GIVEN** existe um pedido com requisitos de equipamento, capacidade, zona e janela horária, e uma viatura de parceiro registada
+- **WHEN** o sistema filtra as opções de transporte para o pedido
+- **THEN** a viatura só é apresentada quando o equipamento, a capacidade, a zona e toda a janela horária são compatíveis
 
 ### Requirement: UC-02-REQ-02 — Criação Independente de Viagens de Ida e Regresso
 
