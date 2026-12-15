@@ -53,7 +53,7 @@ O primeiro incremento abrange os oito slices do primeiro épico.
 
 Requisitos de execução:
 
-- Node.js 24.
+- Node.js 26 (versão usada na CI).
 - npm.
 - Google Chrome para os testes Playwright.
 - OpenSpec CLI 2.0.0 para validação das especificações.
@@ -77,6 +77,26 @@ npm start
 ```
 
 Abrir no navegador: http://127.0.0.1:3001
+
+- Portal do gestor de parceiro: http://127.0.0.1:3001/parceiro
+- Painel de coordenação: http://127.0.0.1:3001/coordenacao
+
+### Acesso local do gestor de parceiro
+
+O acesso do parceiro é configurado por variáveis de ambiente e não usa credenciais
+fixas no código. No PowerShell, antes de iniciar o servidor, define credenciais
+com uma palavra-passe de pelo menos 12 caracteres:
+
+```powershell
+$env:PARCEIRO_USERNAME = "gestor-parceiro"
+$env:PARCEIRO_PASSWORD = "define-uma-password-segura"
+$env:PARCEIRO_ID = "santa-casa-aveiro"
+npm start
+```
+
+A instituição de demonstração `santa-casa-aveiro` corresponde à Santa Casa da
+Misericórdia de Aveiro. Em produção, as credenciais devem ser geridas pelo
+ambiente de execução e a aplicação deve ser servida através de HTTPS.
 
 ## Validação e testes
 
@@ -107,6 +127,17 @@ openspec list --specs
 - Validação estrita do OpenSpec: 6 aprovados, 0 erros.
 - Compilação concluída sem erros.
 - Instalação manual da PWA validada.
+
+## UC-11 — Gestão da frota parceira
+
+O portal `/parceiro` permite gerir o catálogo da instituição, os horários semanais
+e os serviços atribuídos.
+
+Testes específicos:
+
+```powershell
+npm.cmd run test:e2e -- tc-uc11-01
+```
 
 ## Documentação
 

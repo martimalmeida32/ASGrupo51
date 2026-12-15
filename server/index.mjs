@@ -39,6 +39,7 @@ mkdirSync(dirname(databaseFile), { recursive: true });
 const db = new DatabaseSync(databaseFile);
 db.exec(`
   PRAGMA foreign_keys = ON;
+  PRAGMA busy_timeout = 5000;
   CREATE TABLE IF NOT EXISTS trip_requests (
     request_id TEXT PRIMARY KEY,
     submission_id TEXT NOT NULL UNIQUE,
@@ -124,6 +125,35 @@ CREATE TABLE IF NOT EXISTS volunteer_notifications (
   message TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS partner_institutions (
+  partner_id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  municipality TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS partner_vehicles (
+  vehicle_id TEXT PRIMARY KEY,
+  partner_id TEXT NOT NULL REFERENCES partner_institutions(partner_id),
+  registration TEXT NOT NULL UNIQUE,
+  vehicle_type TEXT NOT NULL,
+  has_ramp INTEGER NOT NULL DEFAULT 0,
+  wheelchair_capacity INTEGER NOT NULL DEFAULT 0,
+  supports_stretcher INTEGER NOT NULL DEFAULT 0,
+  supports_oxygen INTEGER NOT NULL DEFAULT 0,
+  service_areas TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'DISPONIVEL',
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vehicle_availability (
+  availability_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  vehicle_id TEXT NOT NULL REFERENCES partner_vehicles(vehicle_id) ON DELETE CASCADE,
+  day_of_week INTEGER NOT NULL CHECK(day_of_week BETWEEN 1 AND 7),
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  UNIQUE(vehicle_id, day_of_week)
+);
+INSERT OR IGNORE INTO partner_institutions (partner_id, name, municipality)
+  VALUES ('santa-casa-aveiro', 'Santa Casa da Misericórdia de Aveiro', 'Aveiro');
   CREATE TABLE IF NOT EXISTS audit_log (
     audit_id INTEGER PRIMARY KEY AUTOINCREMENT,
     request_id TEXT REFERENCES trip_requests(request_id),
@@ -197,6 +227,15 @@ const tripColumns = db.prepare('PRAGMA table_info(trips)').all().map((column) =>
 if (!tripColumns.includes('triggered_at')) {
   db.exec('ALTER TABLE trips ADD COLUMN triggered_at TEXT');
 }
+if (!tripColumns.includes('partner_vehicle_id')) {
+  db.exec('ALTER TABLE trips ADD COLUMN partner_vehicle_id TEXT REFERENCES partner_vehicles(vehicle_id)');
+}
+db.exec(`
+  CREATE INDEX IF NOT EXISTS idx_partner_vehicles_partner
+    ON partner_vehicles(partner_id, status);
+  CREATE INDEX IF NOT EXISTS idx_trips_partner_vehicle
+    ON trips(partner_vehicle_id, pickup_at);
+`);
 
 const pedidoSchema = z.object({
   submissionId: z.string().min(1).optional(),
@@ -236,7 +275,12 @@ function statusLabel(status) {
 function buildTrips(requestId) {
   return db
     .prepare(
-      'SELECT trip_id, direction, transport_option_id, status, pickup_at, triggered_at, created_at FROM trips WHERE request_id = ? ORDER BY trip_id'
+      `SELECT t.trip_id, t.direction, t.transport_option_id, t.status,
+              t.pickup_at, t.triggered_at, t.created_at, t.partner_vehicle_id,
+              v.registration AS partner_vehicle_registration
+       FROM trips t
+       LEFT JOIN partner_vehicles v ON v.vehicle_id = t.partner_vehicle_id
+       WHERE t.request_id = ? ORDER BY t.trip_id`
     )
     .all(requestId)
     .map((trip) => ({
@@ -246,7 +290,9 @@ function buildTrips(requestId) {
       status: trip.status,
       pickupAt: trip.pickup_at,
       triggeredAt: trip.triggered_at,
-      createdAt: trip.created_at
+      createdAt: trip.created_at,
+      partnerVehicleId: trip.partner_vehicle_id ?? null,
+      partnerVehicleRegistration: trip.partner_vehicle_registration ?? null
     }));
 }
 
@@ -289,8 +335,99 @@ function buildAudit(requestId) {
       createdAt: item.created_at
     }));
 }
-function obterOpcoesCompativeis(needs, row) {
+function normalizarTexto(value) {
+  return String(value ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+}
+
+function zonaDoPedido(row) {
+  const areas = {
+    'hospital-infante-d-pedro': 'Aveiro',
+    'centro-saude-aveiro': 'Aveiro',
+    'centro-saude-ilhavo': 'Ílhavo',
+    'hospital-sao-joao': 'Porto'
+  };
+  return areas[row.destination_id] ?? row.destination;
+}
+
+function janelaDoPedido(row) {
+  const start = new Date(normalizeDateTime(row.consultation_at));
+  if (Number.isNaN(start.getTime())) return null;
+  const startMinutes = start.getUTCHours() * 60 + start.getUTCMinutes() - 45;
+  const endMinutes = start.getUTCHours() * 60 + start.getUTCMinutes() + 45;
+  return {
+    date: start.toISOString().slice(0, 10),
+    dayOfWeek: start.getUTCDay() === 0 ? 7 : start.getUTCDay(),
+    startMinutes,
+    endMinutes,
+    timestamp: start.toISOString()
+  };
+}
+
+function viaturaCompativelComPedido(vehicle, needs) {
+  if (needs.includes('cadeira-de-rodas') &&
+      (!vehicle.has_ramp || vehicle.wheelchair_capacity < 1)) return false;
+  if (needs.includes('oxigenio') && !vehicle.supports_oxygen) return false;
+  if (needs.includes('maca') && !vehicle.supports_stretcher) return false;
+  return true;
+}
+
+function minutosHora(value) {
+  const [hours, minutes] = String(value).split(':').map(Number);
+  return hours * 60 + minutes;
+}
+
+function listarViaturasParceiroCompativeis(needs, row, { ignorarOcupacao = false } = {}) {
+  const window = janelaDoPedido(row);
+  if (!window) return [];
+  const zone = normalizarTexto(zonaDoPedido(row));
+  const vehicles = db.prepare(`
+    SELECT v.*, p.name AS partner_name
+    FROM partner_vehicles v
+    JOIN partner_institutions p ON p.partner_id = v.partner_id
+    WHERE v.status = 'DISPONIVEL'
+    ORDER BY v.registration
+  `).all();
+  return vehicles.filter((vehicle) => {
+    if (!viaturaCompativelComPedido(vehicle, needs)) return false;
+    const areas = JSON.parse(vehicle.service_areas || '[]').map(normalizarTexto);
+    if (!areas.some((area) => zone.includes(area) || area.includes(zone))) return false;
+    const availability = db.prepare(`
+      SELECT start_time, end_time FROM vehicle_availability
+      WHERE vehicle_id = ? AND day_of_week = ?
+    `).get(vehicle.vehicle_id, window.dayOfWeek);
+    if (!availability ||
+        window.startMinutes < minutosHora(availability.start_time) ||
+        window.endMinutes > minutosHora(availability.end_time)) return false;
+    if (ignorarOcupacao) return true;
+
+    const occupied = db.prepare(`
+      SELECT 1
+      FROM trips t JOIN trip_requests r ON r.request_id = t.request_id
+      WHERE t.direction = 'OUTBOUND'
+        AND t.partner_vehicle_id = ?
+        AND t.request_id <> ?
+        AND ABS(unixepoch(r.consultation_at) - unixepoch(?)) < 90 * 60
+      LIMIT 1
+    `).get(vehicle.vehicle_id, row.request_id, window.timestamp);
+    return !occupied;
+  });
+}
+
+function obterOpcoesCompativeis(needs, row, filtrosParceiro) {
   const options = getCompatibleOptions(needs);
+  const partnerIndex = options.findIndex((option) => option.id === 'viatura-adaptada');
+  if (partnerIndex >= 0) {
+    const fleetCount = db.prepare('SELECT COUNT(*) AS total FROM partner_vehicles').get().total;
+    if (fleetCount > 0) {
+      const vehicles = listarViaturasParceiroCompativeis(needs, row, filtrosParceiro).map((vehicle) => ({
+        id: `viatura-adaptada:${vehicle.vehicle_id}`,
+        label: `Viatura Adaptada — ${vehicle.registration} (${vehicle.partner_name})`,
+        cost: 'A confirmar',
+        recommended: false
+      }));
+      options.splice(partnerIndex, 1, ...vehicles);
+    }
+  }
 
   if (!options.some(option => option.id === 'voluntario')) {
     return options;
@@ -395,7 +532,9 @@ function obterOpcoesComVoluntarios(needs, row, permitirEncaminhado = false) {
     reservasSobrepostas.map((reserva) => reserva.transport_option_id)
   );
 
-  return options.filter((option) => !meiosOcupados.has(option.id));
+  return options.filter((option) =>
+    option.id.startsWith('viatura-adaptada:') || !meiosOcupados.has(option.id)
+  );
 }
 
 const SEM_OPCAO_STATUS = 'SEM_OPCAO';
@@ -1230,6 +1369,223 @@ function requireCoordination(req, res, next) {
   return next();
 }
 
+const partnerCookie = 'mobicare_parceiro';
+const partnerSessions = new Map();
+function partnerToken(req) {
+  return (req.headers.cookie ?? '').match(
+    /(?:^|;\s*)mobicare_parceiro=([a-f0-9]{64})(?:;|$)/
+  )?.[1];
+}
+function requirePartner(req, res, next) {
+  res.set('Cache-Control', 'no-store');
+  const token = partnerToken(req);
+  const session = token ? partnerSessions.get(token) : undefined;
+  if (!session || session.expiresAt <= Date.now()) {
+    if (token) partnerSessions.delete(token);
+    return res.status(401).json({ error: 'Inicia sessão como gestor de parceiro.' });
+  }
+  req.partnerSession = session;
+  return next();
+}
+function mapearViatura(vehicle) {
+  const availability = db.prepare(`
+    SELECT day_of_week AS dayOfWeek, start_time AS startTime, end_time AS endTime
+    FROM vehicle_availability WHERE vehicle_id = ? ORDER BY day_of_week
+  `).all(vehicle.vehicle_id);
+  return {
+    vehicleId: vehicle.vehicle_id,
+    partnerId: vehicle.partner_id,
+    partnerName: vehicle.partner_name,
+    registration: vehicle.registration,
+    vehicleType: vehicle.vehicle_type,
+    hasRamp: Boolean(vehicle.has_ramp),
+    wheelchairCapacity: vehicle.wheelchair_capacity,
+    supportsStretcher: Boolean(vehicle.supports_stretcher),
+    supportsOxygen: Boolean(vehicle.supports_oxygen),
+    serviceAreas: JSON.parse(vehicle.service_areas || '[]'),
+    status: vehicle.status,
+    availability
+  };
+}
+function viaturaDoParceiro(vehicleId, partnerId) {
+  return db.prepare(`
+    SELECT v.*, p.name AS partner_name
+    FROM partner_vehicles v JOIN partner_institutions p ON p.partner_id = v.partner_id
+    WHERE v.vehicle_id = ? AND v.partner_id = ?
+  `).get(vehicleId, partnerId);
+}
+const vehicleInputSchema = z.object({
+  registration: z.string().trim().min(3).max(16).regex(/^[A-Za-z0-9 -]+$/),
+  vehicleType: z.string().trim().min(2).max(80),
+  hasRamp: z.boolean(),
+  wheelchairCapacity: z.number().int().min(0).max(8),
+  supportsStretcher: z.boolean(),
+  supportsOxygen: z.boolean(),
+  serviceAreas: z.array(z.string().trim().min(2).max(80)).min(1),
+  availability: z.array(z.object({
+    dayOfWeek: z.number().int().min(1).max(7),
+    startTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+    endTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/)
+  })).min(1)
+}).refine((value) => {
+  const days = value.availability.map((slot) => slot.dayOfWeek);
+  return new Set(days).size === days.length && value.availability.every(
+    (slot) => slot.endTime > slot.startTime
+  );
+}, { message: 'Define uma janela válida e única para cada dia.' });
+
+app.post('/parceiro/login', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  const username = process.env.PARCEIRO_USERNAME;
+  const password = process.env.PARCEIRO_PASSWORD;
+  if (!username || !password || password.length < 12) {
+    return res.status(503).json({ error: 'O acesso do parceiro ainda não foi configurado.' });
+  }
+  const parsed = z.object({
+    username: z.string().min(1).max(128),
+    password: z.string().min(1).max(256)
+  }).safeParse(req.body);
+  if (!parsed.success ||
+      !credentialsMatch(parsed.data.username, username) ||
+      !credentialsMatch(parsed.data.password, password)) {
+    return res.status(401).json({ error: 'Credenciais inválidas.' });
+  }
+  const partnerId = process.env.PARCEIRO_ID ?? 'santa-casa-aveiro';
+  const partner = db.prepare('SELECT partner_id, name FROM partner_institutions WHERE partner_id = ?')
+    .get(partnerId);
+  if (!partner) return res.status(403).json({ error: 'Instituição parceira não configurada.' });
+  const previous = partnerToken(req);
+  if (previous) partnerSessions.delete(previous);
+  const now = Date.now();
+  for (const [token, session] of partnerSessions) {
+    if (session.expiresAt <= now) partnerSessions.delete(token);
+  }
+  const token = randomBytes(32).toString('hex');
+  partnerSessions.set(token, {
+    username,
+    partnerId: partner.partner_id,
+    partnerName: partner.name,
+    expiresAt: now + 30 * 60 * 1000
+  });
+  res.cookie(partnerCookie, token, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: req.secure,
+    path: '/parceiro',
+    maxAge: 30 * 60 * 1000
+  });
+  return res.status(204).end();
+});
+app.post('/parceiro/logout', (req, res) => {
+  const token = partnerToken(req);
+  if (token) partnerSessions.delete(token);
+  res.clearCookie(partnerCookie, {
+    httpOnly: true,
+    sameSite: 'strict',
+    secure: req.secure,
+    path: '/parceiro'
+  });
+  res.set('Cache-Control', 'no-store');
+  return res.status(204).end();
+});
+app.use(['/parceiro/sessao', '/parceiro/viaturas', '/parceiro/servicos'], requirePartner);
+app.get('/parceiro/sessao', (req, res) => res.json({
+  partner: { id: req.partnerSession.partnerId, name: req.partnerSession.partnerName }
+}));
+app.get('/parceiro/viaturas', (req, res) => {
+  const vehicles = db.prepare(`
+    SELECT v.*, p.name AS partner_name
+    FROM partner_vehicles v JOIN partner_institutions p ON p.partner_id = v.partner_id
+    WHERE v.partner_id = ? ORDER BY v.registration
+  `).all(req.partnerSession.partnerId);
+  return res.json({ vehicles: vehicles.map(mapearViatura) });
+});
+function guardarDisponibilidade(vehicleId, slots) {
+  db.prepare('DELETE FROM vehicle_availability WHERE vehicle_id = ?').run(vehicleId);
+  const insert = db.prepare(`
+    INSERT INTO vehicle_availability (vehicle_id, day_of_week, start_time, end_time)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const slot of slots) insert.run(vehicleId, slot.dayOfWeek, slot.startTime, slot.endTime);
+}
+app.post('/parceiro/viaturas', (req, res) => {
+  const parsed = vehicleInputSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Dados da viatura inválidos.', details: parsed.error.issues });
+  const data = parsed.data;
+  const now = nowIso();
+  const vehicleId = randomUUID();
+  try {
+    db.prepare(`
+      INSERT INTO partner_vehicles (
+        vehicle_id, partner_id, registration, vehicle_type, has_ramp,
+        wheelchair_capacity, supports_stretcher, supports_oxygen, service_areas,
+        status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'DISPONIVEL', ?, ?)
+    `).run(
+      vehicleId, req.partnerSession.partnerId, data.registration.toUpperCase(),
+      data.vehicleType, Number(data.hasRamp), data.wheelchairCapacity,
+      Number(data.supportsStretcher), Number(data.supportsOxygen),
+      JSON.stringify(data.serviceAreas), now, now
+    );
+    guardarDisponibilidade(vehicleId, data.availability);
+  } catch (error) {
+    if (String(error?.message ?? '').includes('UNIQUE')) {
+      return res.status(409).json({ error: 'Já existe uma viatura com essa matrícula.' });
+    }
+    throw error;
+  }
+  return res.status(201).json({
+    vehicle: mapearViatura(viaturaDoParceiro(vehicleId, req.partnerSession.partnerId))
+  });
+});
+app.put('/parceiro/viaturas/:id', (req, res) => {
+  const existing = viaturaDoParceiro(req.params.id, req.partnerSession.partnerId);
+  if (!existing) return res.status(404).json({ error: 'Viatura não encontrada nesta instituição.' });
+  const parsed = vehicleInputSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: 'Dados da viatura inválidos.', details: parsed.error.issues });
+  const data = parsed.data;
+  try {
+    db.prepare(`
+      UPDATE partner_vehicles SET registration = ?, vehicle_type = ?, has_ramp = ?,
+        wheelchair_capacity = ?, supports_stretcher = ?, supports_oxygen = ?,
+        service_areas = ?, updated_at = ?
+      WHERE vehicle_id = ? AND partner_id = ?
+    `).run(
+      data.registration.toUpperCase(), data.vehicleType, Number(data.hasRamp),
+      data.wheelchairCapacity, Number(data.supportsStretcher), Number(data.supportsOxygen),
+      JSON.stringify(data.serviceAreas), nowIso(), req.params.id, req.partnerSession.partnerId
+    );
+    guardarDisponibilidade(req.params.id, data.availability);
+  } catch (error) {
+    if (String(error?.message ?? '').includes('UNIQUE')) {
+      return res.status(409).json({ error: 'Já existe uma viatura com essa matrícula.' });
+    }
+    throw error;
+  }
+  return res.json({ vehicle: mapearViatura(viaturaDoParceiro(req.params.id, req.partnerSession.partnerId)) });
+});
+app.get('/parceiro/servicos', (req, res) => {
+  const trips = db.prepare(`
+    SELECT t.trip_id, t.request_id, t.direction, t.status, t.pickup_at,
+           p.destination, p.consultation_at, v.registration, v.vehicle_id
+    FROM trips t
+    JOIN partner_vehicles v ON v.vehicle_id = t.partner_vehicle_id
+    JOIN trip_requests p ON p.request_id = t.request_id
+    WHERE v.partner_id = ? ORDER BY COALESCE(t.pickup_at, p.consultation_at), t.trip_id
+  `).all(req.partnerSession.partnerId).map((trip) => ({
+    tripId: trip.trip_id,
+    requestId: trip.request_id,
+    direction: trip.direction,
+    status: trip.status,
+    pickupAt: trip.pickup_at,
+    destination: trip.destination,
+    consultationAt: trip.consultation_at,
+    registration: trip.registration,
+    vehicleId: trip.vehicle_id
+  }));
+  return res.json({ trips });
+});
+
 app.post('/coordenacao/login', (req, res) => {
   res.set('Cache-Control', 'no-store');
   const username = process.env.COORDENACAO_USERNAME;
@@ -1290,7 +1646,6 @@ app.use(
 );
 
 app.get('/coordenacao/sessao', (_req, res) => res.status(204).end());
-
 app.get('/utentes', (req, res) => {
   const query = String(req.query.q ?? '').trim().toLocaleLowerCase('pt-PT');
   const digits = query.replace(/\D/g, '');
@@ -1557,8 +1912,14 @@ function confirmarTransporte(req, res, manual = false) {
   }
 
   const { foraDaCascata, justificacao } = parsed.data;
+  const isPartnerVehicle = parsed.data.optionId === 'viatura-adaptada' ||
+    parsed.data.optionId.startsWith('viatura-adaptada:');
+  const partnerVehicleId = parsed.data.optionId.startsWith('viatura-adaptada:')
+    ? parsed.data.optionId.slice('viatura-adaptada:'.length)
+    : null;
+  const transportOptionId = isPartnerVehicle ? 'viatura-adaptada' : parsed.data.optionId;
 
-  if (foraDaCascata && (!manual || parsed.data.optionId !== 'viatura-adaptada')) {
+  if (foraDaCascata && (!manual || !isPartnerVehicle)) {
     return res.status(400).json({
       error: 'A atribuição direta está reservada à viatura adaptada no painel da coordenação.'
     });
@@ -1579,11 +1940,12 @@ function confirmarTransporte(req, res, manual = false) {
     if (buildTrips(row.request_id).length > 0) {
       if (manual) {
         const assignment = db.prepare(`
-          SELECT transport_option_id FROM trips
+          SELECT transport_option_id, partner_vehicle_id FROM trips
           WHERE request_id = ? AND direction = 'OUTBOUND'
         `).get(row.request_id);
 
-        if (assignment?.transport_option_id !== parsed.data.optionId) {
+        if (assignment?.transport_option_id !== transportOptionId ||
+            (partnerVehicleId && assignment?.partner_vehicle_id !== partnerVehicleId)) {
           db.exec('ROLLBACK');
           return res.status(409).json({ error: 'O pedido já tem outro meio atribuído.' });
         }
@@ -1604,7 +1966,7 @@ function confirmarTransporte(req, res, manual = false) {
     const option = options.find((item) => item.id === parsed.data.optionId);
 
     if (!option) {
-      const compatible = obterOpcoesCompativeis(needs, row)
+      const compatible = obterOpcoesCompativeis(needs, row, { ignorarOcupacao: true })
         .some((item) => item.id === parsed.data.optionId);
       if (!manual && compatible && options.length === 0) {
         const referred = buildSeriesResponse(encaminharSemOpcao(row));
@@ -1623,15 +1985,17 @@ function confirmarTransporte(req, res, manual = false) {
       }
 
       return res.status(409).json({
-        error: manual && parsed.data.optionId === 'viatura-adaptada'
+        error: manual && isPartnerVehicle
           ? 'Viatura indisponível: já alocada a outro pedido'
           : 'O meio selecionado ficou indisponível. Escolha outra opção.',
         options
       });
     }
 
-    const parceiro = options.findIndex((item) => item.id === 'viatura-adaptada');
-    if (manual && option.id === 'viatura-adaptada' && parceiro > 0 && !foraDaCascata) {
+    const parceiro = options.findIndex((item) =>
+      item.id === 'viatura-adaptada' || item.id.startsWith('viatura-adaptada:')
+    );
+    if (manual && isPartnerVehicle && parceiro > 0 && !foraDaCascata) {
       db.exec('ROLLBACK');
       return res.status(400).json({
         error: 'Há um meio de nível 1 disponível. Justifica a atribuição direta fora de cascata.'
@@ -1659,18 +2023,19 @@ function confirmarTransporte(req, res, manual = false) {
     );
     const insertTrip = db.prepare(
       `INSERT INTO trips (
-        trip_id, request_id, direction, transport_option_id, status, pickup_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)`
+        trip_id, request_id, direction, transport_option_id, partner_vehicle_id,
+        status, pickup_at, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
     );
-    insertTrip.run(outboundId, row.request_id, 'OUTBOUND', option.id, 'AGENDADA', pickupAt, createdAt);
-    insertTrip.run(returnId, row.request_id, 'RETURN', option.id, 'ESTAFETA_FLEXIVEL', null, createdAt);
+    insertTrip.run(outboundId, row.request_id, 'OUTBOUND', transportOptionId, partnerVehicleId, 'AGENDADA', pickupAt, createdAt);
+    insertTrip.run(returnId, row.request_id, 'RETURN', transportOptionId, partnerVehicleId, 'ESTAFETA_FLEXIVEL', null, createdAt);
 
     const insertNotification = db.prepare(
       'INSERT INTO notifications (request_id, recipient, message, created_at) VALUES (?, ?, ?, ?)'
     );
     insertNotification.run(
       row.request_id,
-      manual && option.id === 'viatura-adaptada'
+      isPartnerVehicle
         ? 'parceiro@acompanhar.pt'
         : manual && option.id === 'operador-profissional'
           ? 'operador@acompanhar.pt'
