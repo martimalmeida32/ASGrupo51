@@ -50,6 +50,30 @@ test('UC-11-S2 — Bloqueia a janela do serviço e mantém os horários livres',
   const tentativa = await request.post(`/pedidos/${sobreposto}/selecao`, { data: { optionId } });
   expect(tentativa.status()).toBe(409);
   expect((await tentativa.json()).options.some((item: { id: string }) => item.id === optionId)).toBe(false);
+
+  const confirmed = await request.post(`/pedidos/${fora}/selecao`, { data: { optionId } });
+  expect(confirmed.status()).toBe(201);
+  const original = await confirmed.json();
+  const refs = original.trips.map((trip: { tripId: string }) => trip.tripId);
+
+  const conflito = await request.post(`/parceiro/viaturas/${vehicleId}/bloqueios`, {
+    data: { startsAt: '2026-11-27T13:00', endsAt: '2026-11-27T13:30', reason: 'Outra manutenção' }
+  });
+  expect(conflito.status()).toBe(409);
+  expect((await conflito.json()).tripIds).toEqual(refs);
+
+  const depois = await (await request.get(`/pedidos/${fora}`)).json();
+  expect(depois.status).toBe('Confirmado');
+  expect(depois.trips).toEqual(original.trips);
+
+  const extremo = await request.post(`/parceiro/viaturas/${vehicleId}/bloqueios`, {
+    data: { startsAt: '2026-11-27T14:45', endsAt: '2026-11-27T15:00', reason: 'Manutenção após o serviço' }
+  });
+  expect(extremo.status()).toBe(201);
+  const { vehicle } = await extremo.json();
+  expect(vehicle.blocks.map((block: { reason: string }) => block.reason)).toEqual([
+    'Manutenção', 'Manutenção após o serviço'
+  ]);
 });
 
 test('TC-UC11-02 — Sinaliza a avaria e reafeta a viagem sem a duplicar', async ({ request, page }) => {

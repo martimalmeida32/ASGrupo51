@@ -10,6 +10,12 @@ O gestor de parceiro SHALL poder registar bloqueios programados e marcar viatura
 - **WHEN** o sistema consulta os meios disponíveis para pedidos dentro e fora desse período
 - **THEN** a viatura é excluída apenas quando a janela do serviço intersecta o bloqueio
 
+#### Scenario: Bloqueio sobre viagens já confirmadas
+
+- **GIVEN** uma viatura parceira tem viagens confirmadas por realizar
+- **WHEN** o gestor tenta criar um bloqueio que se sobrepõe à janela do serviço
+- **THEN** o sistema recusa o bloqueio, indica as referências das viagens afetadas e mantém as atribuições existentes
+
 #### Scenario: TC-UC11-02 — Avaria de viatura com serviços atribuídos
 
 - **GIVEN** uma viatura parceira tem serviços agendados

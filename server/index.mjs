@@ -1628,11 +1628,42 @@ app.post('/parceiro/viaturas/:id/bloqueios', (req, res) => {
   }
 
   const { startsAt, endsAt, reason } = result.data;
-  db.prepare(`
-    INSERT INTO partner_vehicle_blocks (vehicle_id, starts_at, ends_at, reason)
-    VALUES (?, ?, ?, ?)
-  `).run(vehicle.vehicle_id, normalizeDateTime(startsAt), normalizeDateTime(endsAt), reason);
-  return res.status(201).json({ vehicle: mapearViatura(vehicle) });
+  const inicio = normalizeDateTime(startsAt);
+  const fim = normalizeDateTime(endsAt);
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const affected = db.prepare(`
+      SELECT t.trip_id AS tripId
+      FROM trips t JOIN trip_requests p ON p.request_id = t.request_id
+      WHERE t.partner_vehicle_id = ?
+        AND t.status IN ('AGENDADA', 'ESTAFETA_FLEXIVEL', 'EM_ROTA')
+        AND unixepoch(?) < unixepoch(p.consultation_at) + 45 * 60
+        AND unixepoch(?) > unixepoch(p.consultation_at) - 45 * 60
+      ORDER BY t.trip_id
+    `).all(vehicle.vehicle_id, inicio, fim);
+
+    if (affected.length > 0) {
+      const tripIds = affected.map((trip) => trip.tripId);
+      db.exec('ROLLBACK');
+      return res.status(409).json({
+        error: `O bloqueio sobrepõe-se a viagens por realizar: ${tripIds.join(', ')}.`,
+        tripIds
+      });
+    }
+
+    db.prepare(`
+      INSERT INTO partner_vehicle_blocks (vehicle_id, starts_at, ends_at, reason)
+      VALUES (?, ?, ?, ?)
+    `).run(vehicle.vehicle_id, inicio, fim, reason);
+
+    const updated = mapearViatura(vehicle);
+    db.exec('COMMIT');
+    return res.status(201).json({ vehicle: updated });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
 });
 
 app.post('/parceiro/viaturas/:id/avaria', (req, res) => {
