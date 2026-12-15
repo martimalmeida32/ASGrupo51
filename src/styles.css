@@ -443,3 +443,11 @@ button:focus-visible {
     padding-left: 1.7rem;
   }
 }
+
+.reafetacao-urgente {
+  border-inline-start: 4px solid #a11924;
+  background: #fff1f2;
+  color: #86131b;
+  padding: 0.65rem;
+  margin-block: 0.5rem;
+}

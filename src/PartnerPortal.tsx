@@ -1,3 +1,5 @@
+import IndisponibilidadeViatura from './IndisponibilidadeViatura';
+import type { BloqueioViatura } from './IndisponibilidadeViatura';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 
@@ -22,6 +24,7 @@ type Vehicle = VehicleInput & {
   vehicleId: string;
   partnerName: string;
   status: 'DISPONIVEL' | 'INOPERACIONAL';
+  blocks: BloqueioViatura[];
 };
 
 type PartnerSession = { id: string; name: string };
@@ -295,7 +298,9 @@ export default function PartnerPortal() {
             {viaturas.map((vehicle) => (
               <li key={vehicle.vehicleId} data-testid={`partner-vehicle-${vehicle.registration}`}>
                 <strong>{vehicle.registration} · {vehicle.vehicleType}</strong>
-                <span className="vehicle-status available">Disponível</span>
+                <span className={`vehicle-status ${vehicle.status === 'DISPONIVEL' ? 'available' : 'reafetacao-urgente'}`}>
+                  {vehicle.status === 'DISPONIVEL' ? 'Disponível' : 'Inoperacional'}
+                </span>
                 <span>{vehicle.hasRamp ? 'Com rampa' : 'Sem rampa'} · {vehicle.wheelchairCapacity} cadeira(s) de rodas · {vehicle.supportsOxygen ? 'Ponto de oxigénio' : 'Sem ponto de oxigénio'}</span>
                 <span>Zonas: {vehicle.serviceAreas.join(', ')}</span>
                 <button type="button" className="secondary-button" onClick={() => editarViatura(vehicle)}>Editar viatura</button>
@@ -371,6 +376,16 @@ export default function PartnerPortal() {
           </div>
         </form>
       </section>
+
+      {editando && viaturas.filter((vehicle) => vehicle.vehicleId === viaturaSelecionada).map((vehicle) => (
+        <IndisponibilidadeViatura
+          key={vehicle.vehicleId}
+          vehicleId={vehicle.vehicleId}
+          inoperacional={vehicle.status === 'INOPERACIONAL'}
+          blocks={vehicle.blocks}
+          atualizar={carregarDados}
+        />
+      ))}
 
       <section className="card" aria-labelledby="assigned-trips-title">
         <h2 id="assigned-trips-title">Serviços atribuídos à frota</h2>

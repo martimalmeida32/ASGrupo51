@@ -144,6 +144,28 @@ CREATE TABLE IF NOT EXISTS partner_vehicles (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS partner_vehicle_blocks (
+  block_id INTEGER PRIMARY KEY,
+  vehicle_id TEXT NOT NULL REFERENCES partner_vehicles(vehicle_id) ON DELETE CASCADE,
+  starts_at TEXT NOT NULL,
+  ends_at TEXT NOT NULL,
+  reason TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_vehicle_blocks
+  ON partner_vehicle_blocks(vehicle_id, starts_at, ends_at);
+
+CREATE TABLE IF NOT EXISTS trip_reassignments (
+  alert_id INTEGER PRIMARY KEY,
+  trip_id TEXT NOT NULL REFERENCES trips(trip_id),
+  vehicle_id TEXT NOT NULL REFERENCES partner_vehicles(vehicle_id),
+  reason TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  resolved_at TEXT,
+  resolved_by TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_trip_reassignment
+  ON trip_reassignments(trip_id) WHERE resolved_at IS NULL;
+
 CREATE TABLE IF NOT EXISTS vehicle_availability (
   availability_id INTEGER PRIMARY KEY AUTOINCREMENT,
   vehicle_id TEXT NOT NULL REFERENCES partner_vehicles(vehicle_id) ON DELETE CASCADE,
@@ -376,7 +398,7 @@ function minutosHora(value) {
   return hours * 60 + minutes;
 }
 
-function listarViaturasParceiroCompativeis(needs, row, { ignorarOcupacao = false } = {}) {
+function listarViaturasParceiroCompativeis(needs, row, { ignorarDisponibilidadePontual = false } = {}) {
   const window = janelaDoPedido(row);
   if (!window) return [];
   const zone = normalizarTexto(zonaDoPedido(row));
@@ -384,9 +406,9 @@ function listarViaturasParceiroCompativeis(needs, row, { ignorarOcupacao = false
     SELECT v.*, p.name AS partner_name
     FROM partner_vehicles v
     JOIN partner_institutions p ON p.partner_id = v.partner_id
-    WHERE v.status = 'DISPONIVEL'
+    WHERE v.status = 'DISPONIVEL' OR ? = 1
     ORDER BY v.registration
-  `).all();
+  `).all(Number(ignorarDisponibilidadePontual));
   return vehicles.filter((vehicle) => {
     if (!viaturaCompativelComPedido(vehicle, needs)) return false;
     const areas = JSON.parse(vehicle.service_areas || '[]').map(normalizarTexto);
@@ -398,13 +420,21 @@ function listarViaturasParceiroCompativeis(needs, row, { ignorarOcupacao = false
     if (!availability ||
         window.startMinutes < minutosHora(availability.start_time) ||
         window.endMinutes > minutosHora(availability.end_time)) return false;
-    if (ignorarOcupacao) return true;
+    if (ignorarDisponibilidadePontual) return true;
+    const blocked = db.prepare(`
+      SELECT 1 FROM partner_vehicle_blocks
+      WHERE vehicle_id = ?
+        AND unixepoch(starts_at) < unixepoch(?) + 45 * 60
+        AND unixepoch(ends_at) > unixepoch(?) - 45 * 60
+      LIMIT 1
+    `).get(vehicle.vehicle_id, window.timestamp, window.timestamp);
+    if (blocked) return false;
 
     const occupied = db.prepare(`
       SELECT 1
       FROM trips t JOIN trip_requests r ON r.request_id = t.request_id
-      WHERE t.direction = 'OUTBOUND'
-        AND t.partner_vehicle_id = ?
+      WHERE t.partner_vehicle_id = ?
+        AND t.status IN ('AGENDADA', 'ESTAFETA_FLEXIVEL', 'EM_ROTA')
         AND t.request_id <> ?
         AND ABS(unixepoch(r.consultation_at) - unixepoch(?)) < 90 * 60
       LIMIT 1
@@ -511,11 +541,11 @@ function obterOpcoesCompativeis(needs, row, filtrosParceiro) {
     ...options.filter(option => option.id !== 'voluntario')
   ];
 }
-function obterOpcoesComVoluntarios(needs, row, permitirEncaminhado = false) {
+function obterOpcoesComVoluntarios(needs, row, permitirEncaminhado = false, reafetar = false) {
   if (row.status === SEM_OPCAO_STATUS && !permitirEncaminhado) return [];
   const options = obterOpcoesCompativeis(needs, row);
 
-  if ((row.status !== INITIAL_STATUS && row.status !== SEM_OPCAO_STATUS) || options.length === 0) {
+  if ((!reafetar && row.status !== INITIAL_STATUS && row.status !== SEM_OPCAO_STATUS) || options.length === 0) {
     return options;
   }
 
@@ -523,7 +553,7 @@ function obterOpcoesComVoluntarios(needs, row, permitirEncaminhado = false) {
     SELECT DISTINCT t.transport_option_id
     FROM trips t
     JOIN trip_requests pedido ON pedido.request_id = t.request_id
-    WHERE t.direction = 'OUTBOUND'
+    WHERE t.status IN ('AGENDADA', 'ESTAFETA_FLEXIVEL', 'EM_ROTA')
       AND t.request_id <> ?
       AND ABS(unixepoch(pedido.consultation_at) - unixepoch(?)) < 90 * 60
   `).all(row.request_id, normalizeDateTime(row.consultation_at));
@@ -624,12 +654,18 @@ function processarRegressos() {
   const candidatos = db
     .prepare(
       `SELECT t.trip_id, t.request_id, t.transport_option_id, t.pickup_at,
-              r.consultation_at, r.planned_end, r.destination, r.mobility_profile, r.user_id
+              r.consultation_at, r.planned_end, r.destination, r.mobility_profile, r.user_id,
+              v.registration AS partner_vehicle_registration
        FROM trips t
        JOIN trip_requests r ON r.request_id = t.request_id
+       LEFT JOIN partner_vehicles v ON v.vehicle_id = t.partner_vehicle_id
        WHERE t.direction = 'RETURN'
          AND t.status = 'ESTAFETA_FLEXIVEL'
          AND t.triggered_at IS NULL
+         AND NOT EXISTS (
+           SELECT 1 FROM trip_reassignments a
+           WHERE a.trip_id = t.trip_id AND a.resolved_at IS NULL
+         )
          AND r.status = ?
          AND EXISTS (
            SELECT 1 FROM trips o
@@ -649,7 +685,9 @@ function processarRegressos() {
 
     const options = getCompatibleOptions(JSON.parse(trip.mobility_profile));
     const driver = options.find((option) => option.id === trip.transport_option_id);
-    const driverLabel = driver?.label ?? trip.transport_option_id;
+    const driverLabel = trip.partner_vehicle_registration
+      ? `Viatura Adaptada — ${trip.partner_vehicle_registration}`
+      : driver?.label ?? trip.transport_option_id;
     const pickupTime = plannedEnd.slice(11, 16);
     const sentAt = now;
 
@@ -672,7 +710,7 @@ function processarRegressos() {
       );
       insertNotification.run(
         trip.request_id,
-        'voluntario@acompanhar.pt',
+        destinatarioDoMeio(trip.transport_option_id),
         `Regresso ${trip.trip_id} ativado: inicie a deslocação para ${trip.destination} com recolha prevista às ${pickupTime}.`,
         sentAt
       );
@@ -1404,7 +1442,11 @@ function mapearViatura(vehicle) {
     supportsOxygen: Boolean(vehicle.supports_oxygen),
     serviceAreas: JSON.parse(vehicle.service_areas || '[]'),
     status: vehicle.status,
-    availability
+    availability,
+    blocks: db.prepare(`
+      SELECT block_id AS blockId, starts_at AS startsAt, ends_at AS endsAt, reason
+      FROM partner_vehicle_blocks WHERE vehicle_id = ? ORDER BY starts_at
+    `).all(vehicle.vehicle_id)
   };
 }
 function viaturaDoParceiro(vehicleId, partnerId) {
@@ -1564,6 +1606,93 @@ app.put('/parceiro/viaturas/:id', (req, res) => {
   }
   return res.json({ vehicle: mapearViatura(viaturaDoParceiro(req.params.id, req.partnerSession.partnerId)) });
 });
+const motivoIndisponibilidade = z.string().trim().min(1).max(500);
+const dataDeBloqueio = z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/)
+  .refine((value) => {
+    const date = new Date(`${value}:00Z`);
+    return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 16) === value;
+  });
+
+app.post('/parceiro/viaturas/:id/bloqueios', (req, res) => {
+  const vehicle = viaturaDoParceiro(req.params.id, req.partnerSession.partnerId);
+  if (!vehicle) return res.status(404).json({ error: 'Viatura não encontrada nesta instituição.' });
+
+  const result = z.object({
+    startsAt: dataDeBloqueio,
+    endsAt: dataDeBloqueio,
+    reason: motivoIndisponibilidade
+  }).refine((block) => block.startsAt < block.endsAt).safeParse(req.body);
+
+  if (!result.success) {
+    return res.status(400).json({ error: 'Indica um período válido e o motivo do bloqueio.' });
+  }
+
+  const { startsAt, endsAt, reason } = result.data;
+  db.prepare(`
+    INSERT INTO partner_vehicle_blocks (vehicle_id, starts_at, ends_at, reason)
+    VALUES (?, ?, ?, ?)
+  `).run(vehicle.vehicle_id, normalizeDateTime(startsAt), normalizeDateTime(endsAt), reason);
+  return res.status(201).json({ vehicle: mapearViatura(vehicle) });
+});
+
+app.post('/parceiro/viaturas/:id/avaria', (req, res) => {
+  const result = z.object({ reason: motivoIndisponibilidade }).safeParse(req.body);
+  if (!result.success) return res.status(400).json({ error: 'Indica o motivo da avaria.' });
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const vehicle = viaturaDoParceiro(req.params.id, req.partnerSession.partnerId);
+    if (!vehicle) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'Viatura não encontrada nesta instituição.' });
+    }
+
+    const now = nowIso();
+    const update = db.prepare(`
+      UPDATE partner_vehicles SET status = 'INOPERACIONAL', updated_at = ?
+      WHERE vehicle_id = ? AND status = 'DISPONIVEL'
+    `).run(now, vehicle.vehicle_id);
+
+    let alerts = 0;
+    if (update.changes > 0) {
+      const trips = db.prepare(`
+        SELECT trip_id, request_id FROM trips
+        WHERE partner_vehicle_id = ?
+          AND status IN ('AGENDADA', 'ESTAFETA_FLEXIVEL', 'EM_ROTA')
+      `).all(vehicle.vehicle_id);
+
+      const addAlert = db.prepare(`
+        INSERT INTO trip_reassignments (trip_id, vehicle_id, reason, created_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(trip_id) WHERE resolved_at IS NULL DO NOTHING
+      `);
+      const notify = db.prepare(`
+        INSERT INTO notifications (request_id, recipient, message, created_at)
+        VALUES (?, ?, ?, ?)
+      `);
+
+      for (const trip of trips) {
+        const added = addAlert.run(trip.trip_id, vehicle.vehicle_id, result.data.reason, now);
+        if (!added.changes) continue;
+
+        alerts += 1;
+        notify.run(
+          trip.request_id, 'coordenacao@acompanhar.pt',
+          `Reafetação urgente por avaria — viagem ${trip.trip_id}, viatura ${vehicle.registration}.`,
+          now
+        );
+      }
+    }
+
+    const updated = mapearViatura(viaturaDoParceiro(vehicle.vehicle_id, req.partnerSession.partnerId));
+    db.exec('COMMIT');
+    return res.json({ vehicle: updated, alerts });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+});
+
 app.get('/parceiro/servicos', (req, res) => {
   const trips = db.prepare(`
     SELECT t.trip_id, t.request_id, t.direction, t.status, t.pickup_at,
@@ -1641,7 +1770,7 @@ app.post('/coordenacao/logout', (req, res) => {
 });
 
 app.use(
-  ['/coordenacao/pedidos', '/coordenacao/fila', '/coordenacao/sessao'],
+  ['/coordenacao/pedidos', '/coordenacao/fila', '/coordenacao/sessao', '/coordenacao/reafetacoes'],
   requireCoordination
 );
 
@@ -1966,7 +2095,7 @@ function confirmarTransporte(req, res, manual = false) {
     const option = options.find((item) => item.id === parsed.data.optionId);
 
     if (!option) {
-      const compatible = obterOpcoesCompativeis(needs, row, { ignorarOcupacao: true })
+      const compatible = obterOpcoesCompativeis(needs, row, { ignorarDisponibilidadePontual: true })
         .some((item) => item.id === parsed.data.optionId);
       if (!manual && compatible && options.length === 0) {
         const referred = buildSeriesResponse(encaminharSemOpcao(row));
@@ -2151,6 +2280,112 @@ const concelhoPorDestino = new Map([
   ['centro-saude-ilhavo', 'Ílhavo'],
   ['hospital-sao-joao', 'Porto']
 ]);
+
+function destinatarioDoMeio(optionId) {
+  if (optionId === 'viatura-adaptada') return 'parceiro@acompanhar.pt';
+  if (optionId === 'operador-profissional') return 'operador@acompanhar.pt';
+  return 'voluntario@acompanhar.pt';
+}
+
+function obterReafetacaoPendente(alertId) {
+  return db.prepare(`
+    SELECT p.*, a.alert_id, a.trip_id
+    FROM trip_reassignments a JOIN trips t ON t.trip_id = a.trip_id
+    JOIN trip_requests p ON p.request_id = t.request_id
+    WHERE a.alert_id = ? AND a.resolved_at IS NULL AND t.partner_vehicle_id = a.vehicle_id
+      AND t.status IN ('AGENDADA', 'ESTAFETA_FLEXIVEL', 'EM_ROTA')
+  `).get(alertId);
+}
+
+app.get('/coordenacao/reafetacoes', (_req, res) => {
+  const alerts = db.prepare(`
+    SELECT a.alert_id AS alertId, a.trip_id AS tripId, t.request_id AS requestId,
+      t.direction, v.registration, a.reason, p.destination,
+      COALESCE(t.pickup_at, p.planned_end) AS serviceAt
+    FROM trip_reassignments a JOIN trips t ON t.trip_id = a.trip_id
+    JOIN trip_requests p ON p.request_id = t.request_id
+    JOIN partner_vehicles v ON v.vehicle_id = a.vehicle_id
+    WHERE a.resolved_at IS NULL AND t.partner_vehicle_id = a.vehicle_id
+      AND t.status IN ('AGENDADA', 'ESTAFETA_FLEXIVEL', 'EM_ROTA')
+    ORDER BY serviceAt, a.alert_id
+  `).all();
+  return res.json({ alerts });
+});
+
+app.get('/coordenacao/reafetacoes/:id/opcoes', (req, res) => {
+  const row = obterReafetacaoPendente(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Alerta de reafetação indisponível.' });
+
+  return res.json({
+    options: obterOpcoesComVoluntarios(JSON.parse(row.mobility_profile), row, false, true)
+  });
+});
+
+app.post('/coordenacao/reafetacoes/:id', (req, res) => {
+  const result = z.object({
+    optionId: z.string().min(1),
+    justification: z.string().trim().max(500).optional()
+  }).safeParse(req.body);
+  if (!result.success) return res.status(400).json({ error: 'Seleção de transporte inválida.' });
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    const row = obterReafetacaoPendente(req.params.id);
+    if (!row) {
+      db.exec('ROLLBACK');
+      return res.status(404).json({ error: 'Alerta de reafetação indisponível.' });
+    }
+
+    const options = obterOpcoesComVoluntarios(JSON.parse(row.mobility_profile), row, false, true);
+    const option = options.find((item) => item.id === result.data.optionId);
+    if (!option) {
+      db.exec('ROLLBACK');
+      return res.status(409).json({ error: 'O meio selecionado ficou indisponível.', options });
+    }
+
+    const prefix = 'viatura-adaptada:';
+    const partnerId = option.id.startsWith(prefix) ? option.id.slice(prefix.length) : null;
+    const transportId = partnerId ? 'viatura-adaptada' : option.id;
+    const firstPartner = options.findIndex((item) =>
+      item.id === 'viatura-adaptada' || item.id.startsWith(prefix)
+    );
+    const operadorBloqueado = transportId === 'operador-profissional' && options[0].id !== option.id;
+    const faltaMotivo = transportId === 'viatura-adaptada' && firstPartner > 0 && !result.data.justification;
+    if (operadorBloqueado || faltaMotivo) {
+      db.exec('ROLLBACK');
+      return res.status(400).json({ error: 'Respeita a prioridade ou justifica a escolha direta da viatura.' });
+    }
+
+    const now = nowIso();
+    const actor = req.coordinationSession.username;
+    db.prepare(`
+      UPDATE trips SET transport_option_id = ?, partner_vehicle_id = ? WHERE trip_id = ?
+    `).run(transportId, partnerId, row.trip_id);
+    db.prepare(`
+      UPDATE trip_reassignments SET resolved_at = ?, resolved_by = ? WHERE alert_id = ?
+    `).run(now, actor, row.alert_id);
+
+    const notify = db.prepare(`
+      INSERT INTO notifications (request_id, recipient, message, created_at)
+      VALUES (?, ?, ?, ?)
+    `);
+    const message = `Viagem ${row.trip_id} reafectada a ${option.label} após avaria.`;
+    const recipient = row.requester_type === 'familiar-cuidador' ? 'familia@acompanhar.pt' : 'utente@acompanhar.pt';
+    notify.run(row.request_id, destinatarioDoMeio(transportId), message, now);
+    notify.run(row.request_id, recipient, message, now);
+
+    db.prepare(`
+      INSERT INTO audit_log (request_id, card_id, actor, action, justification, created_at)
+      VALUES (?, ?, ?, 'REAFETACAO_POR_AVARIA', ?, ?)
+    `).run(row.request_id, row.user_id, actor, result.data.justification ?? '', now);
+
+    db.exec('COMMIT');
+    return res.json({ tripId: row.trip_id });
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+});
 
 app.get('/coordenacao/pedidos', (_req, res) => {
   const prioritarios = listarPedidosSemOpcao();
