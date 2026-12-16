@@ -4,15 +4,16 @@
 
 **Grupo:** André Brandão [124896], Afonso Cruz [125442], Martim Almeida [126132], Tiago Truta [125996]
 
-**Data/versão:** 2026/11/25, v1.0
+**Data/versão:** 2026/12/16, v1.1
 
-**Sumário:** O MobiCare é uma plataforma de mobilidade assistida que permite à Associação Acompanhar gerir pedidos de transporte e acompanhamento de pessoas seniores a consultas e exames. Este documento apresenta a arquitetura proposta, a integração com o serviço de SMS e a interface de serviços. Para o primeiro incremento, relaciona os oito slices do primeiro épico com as operações da API e os módulos envolvidos.
+**Sumário:** O MobiCare é uma plataforma de mobilidade assistida que permite à Associação Acompanhar gerir pedidos de transporte e acompanhamento de pessoas seniores a consultas e exames. Este documento apresenta a arquitetura proposta, a integração com o serviço de SMS e a interface de serviços. O mapeamento da secção 3.2 cobre os oito slices do primeiro épico. A versão 1.1 acrescenta a estratégia de testes dos dois incrementos e atualiza o acionamento do regresso segundo o CR-01.
 
 ## Controlo de versões
 
 | Data | Autor(es) | Descrição de alteração |
 |---|---|---|
 | 25/11/2026 | Grupo 51 | v1.0 — Desenho da arquitetura do MobiCare e especificação da API do primeiro incremento. |
+| 16/12/2026 | Grupo 51 | v1.1 — Estratégia de testes (ADR-002) e regra de acionamento do regresso atualizada pelo CR-01. |
 
 ## 1 Introdução
 
@@ -20,7 +21,7 @@
 
 Este relatório apresenta o desenho técnico do MobiCare, desenvolvido no âmbito da unidade curricular de Análise de Sistemas. A plataforma disponibiliza dois canais de atendimento. O utente, familiar ou cuidador pode registar um pedido através da aplicação web. Quando o pedido é feito por telefone, um técnico da Associação Acompanhar utiliza a consola da IPSS para o registar em nome do utente.
 
-As duas interfaces comunicam com uma API REST que concentra as regras de antecedência, triagem e seleção do transporte. Depois de escolhido o meio de transporte, o sistema cria duas viagens independentes, uma de ida e outra de regresso. Esta separação permite acionar o regresso 25 minutos antes do fim previsto da consulta, preservando o registo da ida.
+As duas interfaces comunicam com uma API REST que concentra as regras de antecedência, triagem e seleção do transporte. Depois de escolhido o meio de transporte, o sistema cria duas viagens independentes, uma de ida e outra de regresso. Esta separação permite acionar o regresso 30 minutos antes do fim previsto da consulta, preservando o registo da ida. A antecedência de 30 minutos foi introduzida pelo CR-01 na Iteração 5.
 
 O primeiro incremento abrange o registo de pedidos pontuais e recorrentes, a submissão sem ligação à Internet, a seleção de transportes compatíveis, o acionamento do regresso e o atendimento telefónico. A secção 3 identifica as operações e os módulos necessários a cada slice.
 
@@ -74,13 +75,13 @@ A arquitetura do MobiCare organiza-se em quatro camadas: apresentação, interfa
 
 ![Figura 1](figura-1.png)
 
-*Figura 1— Vista lógica da arquitetura do MobiCare. Os módulos a azul integram o primeiro incremento e os módulos a cinzento estão previstos para incrementos posteriores.*
+*Figura 1 — Vista lógica da arquitetura do MobiCare. Os módulos a azul integram o primeiro incremento e os módulos a cinzento estão previstos para incrementos posteriores.*
 
 O módulo de pedidos e triagem valida a antecedência da consulta, regista as necessidades de mobilidade e sinaliza as situações que exigem avaliação pelo técnico, como um destino fora do catálogo. A partir desses dados, o módulo de transportes filtra os meios compatíveis e ordena-os segundo a regra BR-04. No cenário TC-UC02-01, a ordem esperada é voluntário, viatura adaptada de parceiro e operador profissional.
 
 Quando o utente ou o técnico confirma o meio de transporte, o sistema cria duas viagens associadas ao mesmo pedido, uma de ida e outra de regresso. Cada viagem tem um identificador e um estado próprios.
 
-Um processo periódico identifica a viagem de regresso e aciona-a 25 minutos antes do fim previsto da consulta, desencadeando as notificações aos intervenientes.
+Um processo periódico identifica a viagem de regresso e aciona-a 30 minutos antes do fim previsto da consulta, desencadeando as notificações aos intervenientes.
 
 Na camada de persistência, a proposta do ADR-001 prevê SQLite no servidor e IndexedDB no navegador. Se a ligação falhar durante a submissão, a aplicação guarda o pedido no dispositivo com o estado «Pendente de sincronização». Quando a ligação regressa, a aplicação envia o pedido com o mesmo identificador de submissão. Assim, uma nova tentativa de envio preserva um único registo no servidor.
 
@@ -88,11 +89,11 @@ O primeiro incremento abrange a aplicação do utente, a consola do técnico, a 
 
 ### 2.4 Integração de sistemas e dispositivos
 
-No primeiro incremento, o MobiCare integra-se com um serviço externo de SMS para confirmar os pedidos recebidos por telefone. A comunicação é feita através de um adaptador de SMS. Durante os testes, um simulador substitui o serviço externo e regista o destinatário, o conteúdo da mensagem e o instante do envio.
+O desenho prevê um serviço externo de SMS para confirmar os pedidos recebidos por telefone. Na v0.2, a aplicação simula o envio e regista em SQLite o destinatário, o conteúdo da mensagem e o instante do envio.
 
 ![Figura 2](figura-2.png)
 
-*Figura 2— Diagrama de sequência da confirmação de um pedido telefónico e envio de SMS (TC-UC06-03).*
+*Figura 2 — Diagrama de sequência da confirmação de um pedido telefónico e envio de SMS (TC-UC06-03).*
 
 Quando o técnico conclui o atendimento na consola, a API valida os dados e guarda o pedido confirmado, as viagens de ida e de regresso e a notificação pendente. Um processo de envio lê essa notificação e entrega a mensagem ao adaptador de SMS. O resultado do envio fica registado. Se o serviço estiver indisponível, a notificação permanece pendente para nova tentativa, sem duplicar o pedido ou as viagens.
 
@@ -111,6 +112,18 @@ As decisões técnicas estruturantes encontram-se formalizadas sob o modelo Arch
 | ADR-001 (Stack e Testes) | Desenvolver a aplicação do utente e a consola do técnico em React com TypeScript. Os dois canais utilizam a mesma API REST em Node.js com Express. O servidor guarda os dados em SQLite e a aplicação utiliza IndexedDB para conservar pedidos sem rede. Os testes automáticos do incremento são realizados com Playwright Test. | Foi considerada uma interface em HTML, CSS e JavaScript sem framework. React foi escolhido para reutilizar componentes dos formulários de pedido e manter a apresentação dos estados consistente nos dois canais. | Os dois canais podem partilhar componentes e tipos de dados. TypeScript permite detetar incompatibilidades durante o desenvolvimento. A equipa passa a manter uma etapa de compilação do frontend e continua a validar na API os dados recebidos. |
 
 O ADR-001 encontra-se registado em docs/adr/ADR-001-stack.md. O servidor utiliza SQLite para guardar os pedidos do piloto. Durante uma falha de rede, a aplicação conserva o pedido em IndexedDB no navegador. No cenário TC-UC01-05, após o restabelecimento da ligação, o pedido deve ser sincronizado e registado uma única vez no servidor.
+
+#### ADR-002 — Estratégia de testes
+
+O MobiCare usa Playwright para verificar as regras de negócio pela API e os
+fluxos principais pela interface. Os testes usam uma base SQLite própria,
+um relógio controlado e envio de SMS simulado.
+
+O workflow MobiCare CI executa a compilação, os testes Playwright e a
+validação estrita do OpenSpec nos pull requests para `main` e nas
+atualizações desse ramo.
+
+O [ADR-002 — Estratégia de testes](../adr/ADR-002-estrategia-testes.md) encontra-se proposto para revisão pelo Grupo 51.
 
 ### 2.6 Alinhamento com processo (OpenSpec)
 
@@ -176,7 +189,7 @@ Para assegurar a rastreabilidade integral entre a SRS e a implementação, a Tab
 | UC-01-S2 — Recorrência e destino não listado | `POST /pedidos` | Pedidos, recorrência, triagem e persistência. |
 | UC-01-S3 — Triagem e submissão sem rede | `POST /pedidos` e recuperação da ligação | Aplicação do utente, fila local, sincronização e triagem. |
 | UC-02-S1 — Seleção do transporte | `GET /pedidos/{id}/opcoes` e `POST /pedidos/{id}/selecao` | Seleção do transporte, viagens e persistência. |
-| UC-04-S1 — Acionamento do regresso | Evento interno a 25 minutos do fim previsto | Processo de regresso, viagens e notificações. |
+| UC-04-S1 — Acionamento do regresso | Evento interno a 30 minutos do fim previsto | Processo de regresso, viagens e notificações. |
 | UC-06-S1 — Registo telefónico | `GET /utentes` e `POST /pedidos/telefonicos` | Consola do técnico, pedidos, transportes e SMS. |
 | UC-06-S2 — Inscrição e exceção autorizada | `POST /utentes` e `POST /pedidos/telefonicos` | Inscrição, cartão, pedidos e registo da justificação. |
 | UC-06-S3 — Bloqueio do pedido telefónico | `POST /pedidos/telefonicos` | Consola do técnico, validação da antecedência e triagem de urgência. |
