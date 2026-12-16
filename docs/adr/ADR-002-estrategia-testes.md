@@ -1,7 +1,7 @@
 # ADR-002 — Estratégia de testes
 
 ## Estado
-Proposto para revisão pelo Grupo 51.
+Aceite pelo Grupo 51. Aprovação confirmada em 16/12/2026.
 
 ## Contexto
 A Iteração 5 exige a verificação automática dos dois incrementos
