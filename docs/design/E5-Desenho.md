@@ -123,7 +123,7 @@ O workflow MobiCare CI executa a compilação, os testes Playwright e a
 validação estrita do OpenSpec nos pull requests para `main` e nas
 atualizações desse ramo.
 
-O [ADR-002 — Estratégia de testes](../adr/ADR-002-estrategia-testes.md) encontra-se proposto para revisão pelo Grupo 51.
+O [ADR-002 — Estratégia de testes](../adr/ADR-002-estrategia-testes.md) foi aceite pelo Grupo 51. A aprovação foi confirmada em 16/12/2026.
 
 ### 2.6 Alinhamento com processo (OpenSpec)
 
