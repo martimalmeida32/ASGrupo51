@@ -46,6 +46,7 @@ A [tag v0.2](https://github.com/martimalmeida32/ASGrupo51/tree/v0.2) identifica 
 - [E5 — Desenho](docs/design/E5-Desenho.md)
 - [E6 — Relatório de verificação](assets/E6-Relat%C3%B3riodeverifica%C3%A7%C3%A3o/E6%20Relat%C3%B3rio%20de%20verifica%C3%A7%C3%A3o.pdf)
 - Lighthouse da v0.2 — [Portal do utente](docs/qa/v0.2-portal-utente-mobile.html) e [Painel de coordenação](docs/qa/v0.2-coordenacao-mobile.html)
+- [Apresentação final da Iteração 5](docs/apresentacao/MobiCare-Iteracao5.pptx)
 
 ## Tecnologias
 
